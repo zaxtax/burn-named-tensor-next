@@ -1,12 +1,12 @@
 # named-tensor-typed
 
-Type-level [named tensors](https://nlp.seas.harvard.edu/NamedTensor) for Rust, built on [burn](https://github.com/tracel-ai/burn). Dimension names are zero-sized marker types, and all constraints — which dims a tensor carries, how operations combine them, which dim to contract over — are enforced **at compile time** through trait bounds on type-level lists.
+Type-level [named tensors](https://nlp.seas.harvard.edu/NamedTensor) for Rust, built on [burn](https://github.com/tracel-ai/burn). Dimension names are zero-sized marker types, and all constraints (which dims a tensor carries, how operations combine them, which dim to contract over) are enforced **at compile time** through trait bounds on type-level lists.
 
 The idea of named tensor axes was popularized by [Sasha Rush's "Tensor Considered Harmful"](https://nlp.seas.harvard.edu/NamedTensor) (2019) and has appeared in [PyTorch named tensors](https://pytorch.org/docs/stable/named_tensor.html), [tsensor](https://github.com/parrt/tensor-sensor), and Haskell's [Naperian functors](https://www.cs.ox.ac.uk/people/jeremy.gibbons/publications/aplicative.pdf). This crate takes the approach even further: dimension constraints are checked entirely by the Rust type system, with zero runtime overhead for the naming layer itself.
 
 ## Core idea
 
-Instead of tracking tensor axes by position (`Tensor<3>` with axis 0 = batch, axis 1 = sequence, etc.), each axis gets a named marker type. The compiler rejects programs that misuse dimensions — no runtime errors, no transposition bugs.
+Instead of tracking tensor axes by position (`Tensor<3>` with axis 0 = batch, axis 1 = sequence, etc.), each axis gets a named marker type. The compiler rejects programs that misuse dimensions: no runtime errors, no transposition bugs.
 
 ```rust
 use named_tensor::{dim, dims};
@@ -20,7 +20,7 @@ let x: NamedTensor<dims![Batch, SeqLen, Hidden], 3> = NamedTensor::new(raw_tenso
 
 ## Quick start
 
-### Typed API — compile-time checked
+### Typed API: compile-time checked
 
 Dimension names are zero-sized marker types. The compiler rejects mismatched dims before your code ever runs:
 
@@ -33,13 +33,13 @@ dim!(Batch, SeqLen, Hidden, Vocab);
 
 let dev = Default::default();
 
-// Create named tensors — the type *is* the documentation
+// Create named tensors: the type *is* the documentation
 let x: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =
     NamedTensor::new(Tensor::ones(Shape::new([2, 10, 64]), &dev));
 let w: NamedTensor<dims![Hidden, Vocab], 2> =
     NamedTensor::new(Tensor::ones(Shape::new([64, 1000]), &dev));
 
-// matmul contracts over `Hidden` (shared, not in output) — result is dims![Batch, SeqLen, Vocab]
+// matmul contracts over `Hidden` (shared, not in output); result is dims![Batch, SeqLen, Vocab]
 let logits: NamedTensor<dims![Batch, SeqLen, Vocab], 3> =
     matmul(x, w);
 
@@ -60,7 +60,7 @@ let masked = out.slice_fill(s![SeqLen => 5..10], 0.0);
 let patched = masked.slice_assign(s![SeqLen => 5..10], recent);
 ```
 
-### Untyped API — runtime checked
+### Untyped API: runtime checked
 
 The same operations with `&str` dim names, checked at runtime. Useful when dim names are only known at runtime, or as a gentler on-ramp:
 
@@ -100,12 +100,12 @@ let patched = masked.slice_assign(s!["SeqLen" => 5..10], recent);
 
 The two APIs share the same high-level operations, but they are **not**
 interchangeable. Because the untyped module has no type-level dimension
-information, it cannot infer which dims to contract or reduce — those must
+information, it cannot infer which dims to contract or reduce, so those must
 be supplied explicitly at runtime.
 
 | Capability | Typed (`named_tensor::typed`) | Untyped (`named_tensor`) |
 |---|---|---|
-| **Struct** | `NamedTensor<S, D>` — dim list `S` is in the type | `NamedTensor<D>` — dims stored as strings at runtime |
+| **Struct** | `NamedTensor<S, D>`: dim list `S` is in the type | `NamedTensor<D>`: dims stored as strings at runtime |
 | **Import** | `use named_tensor::typed::*;` | Re-exported at crate root (`use named_tensor::*;`) |
 | **`matmul`** | Contracted dims inferred from the return-type annotation | Contracted dim(s) passed explicitly: `matmul(x, w, "Hidden")` |
 | **`dot`** | Arbitrary-rank contraction; return type selects `f32` or `NamedTensor` | Rank-1 only; always returns `f32` |
@@ -138,11 +138,11 @@ dim!(Batch, SeqLen, Hidden);
 // ... etc.
 ```
 
-These are [zero-sized types](https://doc.rust-lang.org/nomicon/exotic-sizes.html#zero-sized-types-zsts) — they carry no runtime data and are erased during compilation.
+These are [zero-sized types](https://doc.rust-lang.org/nomicon/exotic-sizes.html#zero-sized-types-zsts): they carry no runtime data and are erased during compilation.
 
 ### 2. Type-level dimension lists (`DCons` / `DNil`)
 
-Dimension names are collected into a heterogeneous type-level list, analogous to [`frunk::HList`](https://docs.rs/frunk/latest/frunk/hlist/index.html) — a Rust port of Haskell's [HList](https://hackage.haskell.org/package/HList) idiom for [heterogeneous collections at the type level](https://okmij.org/ftp/Haskell/HList-ext.pdf):
+Dimension names are collected into a heterogeneous type-level list, analogous to [`frunk::HList`](https://docs.rs/frunk/latest/frunk/hlist/index.html), a Rust port of Haskell's [HList](https://hackage.haskell.org/package/HList) idiom for [heterogeneous collections at the type level](https://okmij.org/ftp/Haskell/HList-ext.pdf):
 
 ```rust
 pub struct DNil;                          // empty list
@@ -152,13 +152,13 @@ pub struct DCons<H, T>(PhantomData<...>); // head + tail
 // DCons<Batch, DCons<SeqLen, DCons<Hidden, DNil>>>
 ```
 
-`Rank` is computed structurally — `DNil` has rank 0, each `DCons` adds 1. This connects the type-level list to burn's `const D: usize` generic.
+`Rank` is computed structurally: `DNil` has rank 0, each `DCons` adds 1. This connects the type-level list to burn's `const D: usize` generic.
 
 ### 3. The "frunk index trick" for overlapping impls
 
 The key challenge: given `DCons<Batch, DCons<SeqLen, DNil>>`, how does the compiler know that `SeqLen` is contained in this list? A naive `Contains` trait would have overlapping impls (is `SeqLen` the head? or in the tail?).
 
-The solution uses **index witness types** `Here` and `There<I>` — type-level [Peano numerals](https://en.wikipedia.org/wiki/Peano_axioms) (`Here` = zero, `There<I>` = successor). This is the same technique used by [frunk's index resolution](https://docs.rs/frunk/latest/frunk/indices/index.html):
+The solution uses **index witness types** `Here` and `There<I>`, type-level [Peano numerals](https://en.wikipedia.org/wiki/Peano_axioms) (`Here` = zero, `There<I>` = successor). This is the same technique used by [frunk's index resolution](https://docs.rs/frunk/latest/frunk/indices/index.html):
 
 ```rust
 pub struct Here;
@@ -174,13 +174,13 @@ impl<H, D, T, I> Contains<D, There<I>> for DCons<H, T>
 where T: Contains<D, I> {}
 ```
 
-The `Idx` parameter disambiguates the two impls. The compiler infers the index automatically — users never write `Here` or `There` directly. For `DCons<Batch, DCons<SeqLen, DNil>>`:
-- `Contains<Batch, Here>` — Batch is at position 0
-- `Contains<SeqLen, There<Here>>` — SeqLen is at position 1
+The `Idx` parameter disambiguates the two impls. The compiler infers the index automatically: users never write `Here` or `There` directly. For `DCons<Batch, DCons<SeqLen, DNil>>`:
+- `Contains<Batch, Here>`: Batch is at position 0
+- `Contains<SeqLen, There<Here>>`: SeqLen is at position 1
 
 If you try to use a dim that isn't in the list, **there is no valid `Idx` and compilation fails**.
 
-### 4. `Remove` — type-level list deletion
+### 4. `Remove`: type-level list deletion
 
 ```rust
 pub trait Remove<D, Idx> { type Output; }
@@ -192,7 +192,7 @@ Removes a named dim from the list, producing a new list type. Used by `matmul` t
 // If SL = dims![M, K] and we Remove<K, _>, Output = dims![M]
 ```
 
-### 5. `Subset` and `IsUnionOf` — broadcasting constraints
+### 5. `Subset` and `IsUnionOf`: broadcasting constraints
 
 `add` needs to express: "the output dims are the union of the two inputs' dims." This is encoded as:
 
@@ -203,21 +203,21 @@ pub trait IsUnionOf<SL, SR, Idx> {}  // Out ⊇ SL and Out ⊇ SR
 
 The compiler checks that both inputs' dimension lists are subsets of the output's list. If you annotate the wrong output type, the subset check fails at compile time.
 
-### 6. `ReplaceFirst` — zero-cost renaming
+### 6. `ReplaceFirst`: zero-cost renaming
 
 ```rust
 pub trait ReplaceFirst<Old, New, Idx> { type Output; }
 ```
 
-Swaps one dim marker for another in the type-level list. The `rename` function uses this — it changes the type but emits zero machine code:
+Swaps one dim marker for another in the type-level list. The `rename` function uses this: it changes the type but emits zero machine code:
 
 ```rust
 let s: NamedTensor<dims![Features], 1> = sum(...);
 let h: NamedTensor<dims![Hidden], 1> = rename::<Features, Hidden, _, _, _, 1>(s);
-// No runtime work — just a type change.
+// No runtime work, just a type change.
 ```
 
-### 7. `SliceSpec` — slice specs as type-level lists
+### 7. `SliceSpec`: slice specs as type-level lists
 
 Indexing reuses the same machinery. The `s!` macro builds slice specs as
 heterogeneous cons lists, mirroring the dim lists themselves:
@@ -227,7 +227,7 @@ s![M => 0..2, N => 1..]
 // has type: (DimSlice<M>, (DimSlice<N>, ()))
 ```
 
-Applying a spec walks the list with the index trick from §3 — each entry
+Applying a spec walks the list with the index trick from §3: each entry
 requires `S: Contains<D, Idx>`, so a spec that names a dim the tensor
 doesn't carry has no valid index and fails to compile. The axis *position*
 is then resolved at runtime by name, which is what lets a single spec value
@@ -258,7 +258,7 @@ let u: NamedTensor<dims![Features], 1> = ...;
 let v: NamedTensor<dims![Time], 1> = ...;
 
 // ERROR: with `Ret = f32` (Dims = DNil), neither `Features` nor `Time`
-// is shared with the other input or present in the output — `Exclusive` fails
+// is shared with the other input or present in the output, so `Exclusive` fails
 let _: f32 = dot(u, v);
 ```
 
@@ -280,7 +280,7 @@ let t: NamedTensor<dims![M, N], 2> = ...;
 let s = t.slice(s![K => 0..1]);
 ```
 
-Positional specs are rejected outright — `s![0..2, 1..3]` is a compile
+Positional specs are rejected outright: `s![0..2, 1..3]` is a compile
 error telling you to bind each extent to a dim name, so slicing can never
 silently target the wrong axis.
 
@@ -289,7 +289,7 @@ silently target the wrong axis.
 ```rust
 let t: NamedTensor<dims![M, N], 2> = ...;
 
-// ERROR: dims![M, N] is not a subset of dims![N, K] — `M` is missing
+// ERROR: dims![M, N] is not a subset of dims![N, K]: `M` is missing
 let out: NamedTensor<dims![N, K], 2> = align_to(t);
 ```
 
@@ -319,18 +319,18 @@ silently target the wrong axis.
 
 ## How this differs from prior work
 
-Most existing approaches to compile-time tensor safety rely on **dependent type systems** (Haskell's `DataKinds`/type families, Idris, Coq). This crate works on **stable Rust** with no language extensions, no procedural macros, and no dependent types — it encodes dimension names as zero-sized marker types and resolves overlapping trait impls via the frunk index trick.
+Most existing approaches to compile-time tensor safety rely on **dependent type systems** (Haskell's `DataKinds`/type families, Idris, Coq). This crate works on **stable Rust** with no language extensions, no procedural macros, and no dependent types. It encodes dimension names as zero-sized marker types and resolves overlapping trait impls via the frunk index trick.
 
-- **[TensorSafe](https://dl.acm.org/doi/10.1145/3355378.3355379)** (Cedroni & Uchoa, SBLP 2019; [Hackage](https://hackage.haskell.org/package/tensor-safe)) — validates DNN layer shapes at compile time in Haskell using `DataKinds` and type families. Operates on *positional* shapes (`'[28, 28, 1]`), not named dimensions, and targets network architecture validation rather than individual tensor operations.
-- **[Hasktorch typed tensors](https://hasktorch.github.io/tutorial/07-typed-tensors.html)** ([repo](https://github.com/hasktorch/hasktorch)) — lifts shape, dtype, and device into Haskell's type system via `DataKinds`. Shapes are positional `Nat` lists, not named axes. Requires GHC extensions (`DataKinds`, `TypeFamilies`, `GADTs`) that have no Rust equivalent.
-- **[Gradual Tensor Shape Checking](https://arxiv.org/abs/2203.08402)** (Castagna et al., ESOP 2023) — proves that general tensor shape inference is *undecidable* and proposes a gradual typing approach: infer what you can statically, insert dynamic checks for the rest. This crate sidesteps undecidability by requiring the user to annotate output dimension lists explicitly — the compiler then *verifies* the annotation rather than inferring it.
-- **[torchtyping](https://github.com/patrick-kidger/torchtyping)** (Kidger) — Python runtime annotations for tensor shape, dtype, and axis names. Checks happen at runtime via `typeguard`; errors are caught during execution, not compilation.
+- **[TensorSafe](https://dl.acm.org/doi/10.1145/3355378.3355379)** (Cedroni & Uchoa, SBLP 2019; [Hackage](https://hackage.haskell.org/package/tensor-safe)): validates DNN layer shapes at compile time in Haskell using `DataKinds` and type families. Operates on *positional* shapes (`'[28, 28, 1]`), not named dimensions, and targets network architecture validation rather than individual tensor operations.
+- **[Hasktorch typed tensors](https://hasktorch.github.io/tutorial/07-typed-tensors.html)** ([repo](https://github.com/hasktorch/hasktorch)): lifts shape, dtype, and device into Haskell's type system via `DataKinds`. Shapes are positional `Nat` lists, not named axes. Requires GHC extensions (`DataKinds`, `TypeFamilies`, `GADTs`) that have no Rust equivalent.
+- **[Gradual Tensor Shape Checking](https://arxiv.org/abs/2203.08402)** (Castagna et al., ESOP 2023): proves that general tensor shape inference is *undecidable* and proposes a gradual typing approach: infer what you can statically, insert dynamic checks for the rest. This crate sidesteps undecidability by requiring the user to annotate output dimension lists explicitly; the compiler then *verifies* the annotation rather than inferring it.
+- **[torchtyping](https://github.com/patrick-kidger/torchtyping)** (Kidger): Python runtime annotations for tensor shape, dtype, and axis names. Checks happen at runtime via `typeguard`; errors are caught during execution, not compilation.
 
 ## See also
 
-- [Tensor Considered Harmful](https://nlp.seas.harvard.edu/NamedTensor) — Sasha Rush's original named tensor manifesto (2019)
-- [PyTorch Named Tensors](https://pytorch.org/docs/stable/named_tensor.html) — runtime named dimensions in PyTorch
-- [Naperian Functors](https://www.cs.ox.ac.uk/people/jeremy.gibbons/publications/aplicative.pdf) — Gibbons (2016), the Haskell-side theory of shape-indexed containers
-- [frunk](https://github.com/lloydmeta/frunk) — the Rust HList library whose index trick this crate adapts
-- [typenum](https://docs.rs/typenum) — type-level arithmetic in Rust, a complementary approach to compile-time dimension checking
-- [Strongly Typed Heterogeneous Collections](https://okmij.org/ftp/Haskell/HList-ext.pdf) — Kiselyov, Lammel, Schupke (2004), the foundational HList paper
+- [Tensor Considered Harmful](https://nlp.seas.harvard.edu/NamedTensor): Sasha Rush's original named tensor manifesto (2019)
+- [PyTorch Named Tensors](https://pytorch.org/docs/stable/named_tensor.html): runtime named dimensions in PyTorch
+- [Naperian Functors](https://www.cs.ox.ac.uk/people/jeremy.gibbons/publications/aplicative.pdf): Gibbons (2016), the Haskell-side theory of shape-indexed containers
+- [frunk](https://github.com/lloydmeta/frunk): the Rust HList library whose index trick this crate adapts
+- [typenum](https://docs.rs/typenum): type-level arithmetic in Rust, a complementary approach to compile-time dimension checking
+- [Strongly Typed Heterogeneous Collections](https://okmij.org/ftp/Haskell/HList-ext.pdf): Kiselyov, Lammel, Schupke (2004), the foundational HList paper
