@@ -48,7 +48,12 @@ macro_rules! def_checked_binop {
 
 impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     pub fn new(t: Tensor<D>) -> Self {
-        debug_assert_eq!(D, S::RANK);
+        assert!(
+            D == S::RANK,
+            "named-tensor: declared rank {D} but dim list `[{}]` has {} dims",
+            S::names().join(", "),
+            S::RANK,
+        );
         Self {
             inner: t,
             names: S::names(),

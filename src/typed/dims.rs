@@ -220,6 +220,11 @@ pub(crate) fn align_to_impl<const D_IN: usize, const D_OUT: usize>(
     operand_names: &[&'static str],
     target_names: &[&'static str],
 ) -> Tensor<D_OUT> {
+    assert!(
+        D_OUT == target_names.len(),
+        "named-tensor: output rank {D_OUT} does not match the {} dims in {target_names:?}",
+        target_names.len(),
+    );
     let missing: Vec<isize> = (0..D_OUT as isize)
         .filter(|&i| !operand_names.contains(&target_names[i as usize]))
         .collect();
