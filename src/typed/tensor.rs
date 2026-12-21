@@ -12,6 +12,38 @@ pub struct NamedTensor<S, const D: usize> {
     _s: PhantomData<fn() -> S>,
 }
 
+// ── Checked element-wise ops (inherent, compile-time checked) ──
+//
+// These shadow `std::ops::Add::add` and friends, so `x.add(y)` is the checked
+// path and `x + y` is the operator path below.
+//
+// The subset witness `Idx` is a *method* generic, which the solver infers at
+// the call site from `Rhs: Subset<S, Idx>`. The same relation cannot be
+// demanded by the operator impls: a generic parameter that appears only in the
+// where clause of an impl is rejected as unconstrained (E0207).
+macro_rules! def_checked_binop {
+    ($name:ident, $verb:expr, $op:tt) => {
+        #[doc = concat!("Element-wise ", $verb, " with `self`'s dim list as the output.")]
+        ///
+        /// Every dim of `rhs` must also appear in `self`, checked at compile
+        /// time; extra dims in `rhs` are a type error. Output order follows
+        /// `self`, and `rhs` is permuted and padded with size-1 dims to match.
+        ///
+        /// For union broadcasting (an output holding dims from both sides), use
+        /// the free function of the same name with an annotated output type.
+        // Shadowing `Add::add` is deliberate: this is the checked variant.
+        #[allow(clippy::should_implement_trait)]
+        pub fn $name<Rhs, Idx, const DR: usize>(self, rhs: NamedTensor<Rhs, DR>) -> Self
+        where
+            Rhs: Subset<S, Idx> + NameList + Rank,
+            S: NameList + Rank,
+        {
+            let r = super::ops::align_to::<S, Rhs, Idx, DR, D>(rhs);
+            NamedTensor::new(self.inner $op r.inner)
+        }
+    };
+}
+
 impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     pub fn new(t: Tensor<D>) -> Self {
         debug_assert_eq!(D, S::RANK);
@@ -364,6 +396,11 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         let axis = find_axis(&self.names, Dm::NAME);
         NamedTensor::new(self.inner.cumsum(axis))
     }
+
+    def_checked_binop!(add, "add", +);
+    def_checked_binop!(sub, "subtract", -);
+    def_checked_binop!(mul, "multiply", *);
+    def_checked_binop!(div, "divide", /);
 }
 
 impl<S, const D: usize> Clone for NamedTensor<S, D>

@@ -1042,3 +1042,82 @@ fn cumsum_prefix_sum() {
         true,
     );
 }
+// ── Compile-time-checked element-wise methods ──
+//
+// `t.add(rhs)` / `.sub()` / `.mul()` / `.div()` require `rhs`'s dims to be a
+// subset of `t`'s dims, proven at compile time by the `Subset` witness. Passing
+// a rhs-only dim (`a.add(b)` with `dims![B, S]` and `dims![S, H]`) is a type
+// error, whereas `a + b` can only reject it at runtime.
+
+#[test]
+fn checked_method_matches_operator() {
+    let dev = dev();
+    let a: NamedTensor<dims![M, N], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([3usize, 5]), &dev));
+    let b: NamedTensor<dims![M, N], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([3usize, 5]), &dev) * 2.0);
+
+    let out = a.clone().add(b.clone());
+    assert_eq!(out.dim_names(), &["M", "N"]);
+    assert_eq!(out.shape().to_vec(), [3, 5]);
+    out.inner
+        .into_data()
+        .assert_eq(&(a + b).inner.into_data(), true);
+}
+
+#[test]
+fn checked_method_aligns_rank1_rhs() {
+    let dev = dev();
+    let x: NamedTensor<dims![Batch, SeqLen, Features], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 4, 8]), &dev));
+    let bias: NamedTensor<dims![Features], 1> =
+        NamedTensor::new(Tensor::ones(Shape::new([8]), &dev) * 3.0);
+
+    let out = x.add(bias);
+    assert_eq!(out.dim_names(), &["Batch", "SeqLen", "Features"]);
+    assert_eq!(out.shape().to_vec(), [2, 4, 8]);
+    out.inner
+        .into_data()
+        .assert_eq(&TensorData::full([2usize, 4, 8], 4.0f32), true);
+}
+
+#[test]
+fn checked_method_chain_without_annotations() {
+    let dev = dev();
+    let x: NamedTensor<dims![Batch, SeqLen, Features], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 4, 8]), &dev));
+    let y: NamedTensor<dims![Batch, SeqLen, Features], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 4, 8]), &dev) * 2.0);
+    let z: NamedTensor<dims![SeqLen], 1> =
+        NamedTensor::new(Tensor::ones(Shape::new([4]), &dev) * 5.0);
+    let w: NamedTensor<dims![Batch], 1> = NamedTensor::new(Tensor::ones(Shape::new([2]), &dev));
+
+    // 1 + 2*5 - 1 = 10
+    let out = x.add(y.mul(z)).sub(w);
+    assert_eq!(out.dim_names(), &["Batch", "SeqLen", "Features"]);
+    assert_eq!(out.shape().to_vec(), [2, 4, 8]);
+    out.inner
+        .into_data()
+        .assert_eq(&TensorData::full([2usize, 4, 8], 10.0f32), true);
+}
+
+#[test]
+fn checked_method_permutes_rhs() {
+    let dev = dev();
+    let t: NamedTensor<dims![M, N], 2> = NamedTensor::new(Tensor::from_data(
+        TensorData::new(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], [2usize, 3]),
+        &dev,
+    ));
+    // rhs dims in a different order are permuted to match lhs
+    let other: NamedTensor<dims![N, M], 2> = NamedTensor::new(Tensor::from_data(
+        TensorData::new(vec![10.0f32, 20.0, 30.0, 40.0, 50.0, 60.0], [3usize, 2]),
+        &dev,
+    ));
+    let out = t.add(other);
+    assert_eq!(out.dim_names(), &["M", "N"]);
+    out.inner.into_data().assert_eq(
+        &TensorData::from([[11.0f32, 32.0, 53.0], [24.0, 45.0, 66.0]]),
+        true,
+    );
+}
+
