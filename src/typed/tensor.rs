@@ -18,16 +18,18 @@ pub struct NamedTensor<S, const D: usize> {
 // path and `x + y` is the operator path below.
 //
 // The subset witness `Idx` is a *method* generic, which the solver infers at
-// the call site from `Rhs: Subset<S, Idx>`. The same relation cannot be
-// demanded by the operator impls: a generic parameter that appears only in the
-// where clause of an impl is rejected as unconstrained (E0207).
+// the call site from `Rhs: Subset<S, Idx>`. It cannot live on the operator
+// impls: a generic parameter that appears only in the where clause of an impl
+// is rejected as unconstrained (E0207), which is why `+` can only validate at
+// runtime.
 macro_rules! def_checked_binop {
     ($name:ident, $verb:expr, $op:tt) => {
         #[doc = concat!("Element-wise ", $verb, " with `self`'s dim list as the output.")]
         ///
         /// Every dim of `rhs` must also appear in `self`, checked at compile
-        /// time; extra dims in `rhs` are a type error. Output order follows
-        /// `self`, and `rhs` is permuted and padded with size-1 dims to match.
+        /// time; extra dims in `rhs` are a type error rather than a silent
+        /// shape mismatch. Output order follows `self`, and `rhs` is permuted
+        /// and padded with size-1 dims to match.
         ///
         /// For union broadcasting (an output holding dims from both sides), use
         /// the free function of the same name with an annotated output type.
@@ -432,9 +434,19 @@ where
     }
 }
 
-// Operators use lhs as the output type: all rhs dims must be present in lhs.
-// For true union broadcasting (where the output has dims from both sides),
-// use the free functions `add`, `sub`, `mul`, `div` with an explicit output type.
+// Operators use lhs as the output type: every rhs dim must already be present
+// in lhs, and rhs is aligned into the lhs dim list by name. That relation
+// cannot be stated at the type level here (the subset witness would be an
+// unconstrained impl parameter, E0207), so it is validated at runtime with two
+// checks that both panic with the offending dim names:
+//
+//   1. a rhs-only dim would be silently dropped by the alignment, so it is
+//      rejected up front;
+//   2. a size mismatch is reported by name (dim `B`: lhs 2, rhs 3) instead of
+//      burn's positional `dimension '0'`, since names are the whole point here.
+//
+// For true union broadcasting (where the output has dims from both sides), use
+// the free functions `add`, `sub`, `mul`, `div` with an explicit output type.
 macro_rules! impl_op {
     ($trait:ident, $method:ident, $op:tt) => {
         impl<SL, SR, const DL: usize, const DR: usize> $trait<NamedTensor<SR, DR>>
@@ -446,7 +458,52 @@ macro_rules! impl_op {
             type Output = NamedTensor<SL, DL>;
 
             fn $method(self, rhs: NamedTensor<SR, DR>) -> Self::Output {
+                let extra: Vec<&'static str> = rhs
+                    .names
+                    .iter()
+                    .copied()
+                    .filter(|n| !self.names.contains(n))
+                    .collect();
+                assert!(
+                    extra.is_empty(),
+                    concat!(
+                        "operator `",
+                        stringify!($op),
+                        "`: rhs dims {:?} are not present in lhs dims {:?}. ",
+                        "Operators use the lhs dim list as the output type, so a rhs-only ",
+                        "dim cannot be broadcast into it. Use `.add()`/`.sub()`/`.mul()`/",
+                        "`.div()` (compile-time checked) or the free functions with an ",
+                        "annotated output type for union broadcasting."
+                    ),
+                    extra,
+                    self.names,
+                );
+
                 let r = align_to_impl(rhs.inner, &rhs.names, &self.names);
+
+                // burn would catch this too, but it reports the axis position;
+                // report the dim name and both sizes instead.
+                let lhs_shape = self.inner.shape();
+                let rhs_shape = r.shape();
+                for axis in 0..DL {
+                    let (l, r_size) = (lhs_shape[axis], rhs_shape[axis]);
+                    assert!(
+                        l == r_size || l == 1 || r_size == 1,
+                        concat!(
+                            "operator `",
+                            stringify!($op),
+                            "`: dim `{}` has incompatible sizes (lhs {}, rhs {}) and ",
+                            "cannot broadcast: sizes must be equal, or one of them 1. ",
+                            "Lhs dims {:?}, rhs dims {:?}."
+                        ),
+                        self.names[axis],
+                        l,
+                        r_size,
+                        self.names,
+                        rhs.names,
+                    );
+                }
+
                 NamedTensor::new(self.inner $op r)
             }
         }

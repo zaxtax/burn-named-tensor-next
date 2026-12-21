@@ -2,7 +2,6 @@ use burn::tensor::{Shape, Tensor};
 use named_tensor::typed::{NamedTensor, matmul};
 use named_tensor::{dim, dims, s};
 
-
 dim!(Batch, SeqLen, Hidden, Vocab);
 
 fn main() {
@@ -17,10 +16,14 @@ fn main() {
     // matmul contracts over `Hidden` (shared, not in output) — result is dims![Batch, SeqLen, Vocab]
     let logits: NamedTensor<dims![Batch, SeqLen, Vocab], 3> = matmul(x, w);
 
-    // Element-wise ops check that dims match at compile time
+    // Element-wise ops align the rhs into the lhs dim list by name and keep the
+    // lhs dims as the output, so `bias` broadcasts into the trailing `Vocab` axis
     let bias: NamedTensor<dims![Vocab], 1> =
         NamedTensor::new(Tensor::zeros(Shape::new([1000]), &dev));
     let out: NamedTensor<dims![Batch, SeqLen, Vocab], 3> = logits + bias; // broadcasts Vocab into the output
+
+    // `.add()` is the same rule, but proved at compile time instead of at runtime
+    let _checked: NamedTensor<dims![Batch, SeqLen, Vocab], 3> = out.clone().add(out.clone());
 
     // Index by name: slice keeps the dims, isel_by drops one
     let recent = out.clone().slice(s![SeqLen => 5..10]);

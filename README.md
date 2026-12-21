@@ -43,11 +43,12 @@ let w: NamedTensor<dims![Hidden, Vocab], 2> =
 let logits: NamedTensor<dims![Batch, SeqLen, Vocab], 3> =
     matmul(x, w);
 
-// Element-wise ops check that dims match at compile time
+// Element-wise ops check that the rhs dims are a subset of the lhs dims,
+// at compile time. Output keeps the lhs dim list; rhs is permuted/padded.
 let bias: NamedTensor<dims![Vocab], 1> =
     NamedTensor::new(Tensor::zeros(Shape::new([1000]), &dev));
 let out: NamedTensor<dims![Batch, SeqLen, Vocab], 3> =
-    logits + bias;
+    logits.add(bias);
 
 // Index by name: slice keeps the dims, squeeze drops a size-1 dim
 let recent = out.clone().slice(s![SeqLen => 5..10]);          // same type, SeqLen now 5
@@ -115,10 +116,28 @@ be supplied explicitly at runtime.
 | **`slice`** | Spec dims compile-checked: `t.slice(s![SeqLen => 5..10])` | String keys, runtime-checked: `t.slice(s!["SeqLen" => 5..10])` |
 | **`isel_by`** | Output dim list computed by `Remove`: `t.isel_by(SeqLen, -1)` | Output rank annotated: `let r: NamedTensor<2> = t.isel_by("SeqLen", -1)` |
 
-Operator traits (`+`, `-`, `*`, `/`) are available in both modules, but they
-use the **lhs type as the output type** and perform shape alignment at
-runtime. For a true compile-time union check in the typed module, use the
-free functions `add`, `sub`, `mul`, `div` instead.
+Element-wise arithmetic has three entry points in the typed module, trading
+annotation cost against how much the compiler can prove:
+
+| Form | Dims checked |
+|---|---|
+| `t.add(rhs)` / `.sub()` / `.mul()` / `.div()` | rhs dims must be a subset of `t`'s dims, **at compile time** (`Subset`) |
+| `t + rhs` (and `-`, `*`, `/`) | same rule, **at runtime**: panics naming the offending dim |
+| `add(lhs, rhs)` (free function) | output must contain both inputs' dims, at compile time |
+
+Operators and methods differ only in *when* the subset relation is proved. Both
+align the rhs into the lhs dim list by name, and both use the lhs dim list as
+the output. `t.add(rhs)` proves the subset at compile time; `t + rhs` cannot,
+because the witness would be an unconstrained impl parameter (`E0207`), so it
+rejects a rhs-only dim with a panic instead of silently dropping it, and
+reports a size clash by dim name (`dim B: lhs 2, rhs 3`) rather than by axis
+position. Use `+` when you write the expression by hand, `.add()` when you want
+the compiler to prove the dims, and the free functions when the output should
+hold dims from both sides.
+
+The free-function check is containment, not an exact union: an annotated output
+is also allowed to introduce a dim that appears in neither input, which then
+becomes a size-1 axis rather than an error.
 
 ## How the type-level machinery works
 
@@ -249,6 +268,21 @@ let b: NamedTensor<dims![M, P], 2> = ...;
 let c: NamedTensor<dims![M, N], 2> = add(a, b);
 ```
 
+### RHS-only dims in element-wise methods
+
+```rust
+let a: NamedTensor<dims![Batch, SeqLen], 2> = ...;
+let b: NamedTensor<dims![SeqLen, Hidden], 2> = ...;
+
+// ERROR: the trait `Contains<Hidden, _>` is not implemented for `DNil`
+// (Hidden is not in dims![Batch, SeqLen]): `a.add(b)` is checked, not guessed
+let c = a.add(b);
+
+// The operator form compiles but panics, naming both dim lists and pointing
+// at `.add()`, instead of silently dropping `Hidden`:
+// let c = a + b;
+```
+
 ### Dot product on different dims
 
 ```rust
@@ -301,6 +335,8 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 | Operation | Constraint | What it means |
 |-----------|-----------|---------------|
 | `add(lhs, rhs)` | `Out: IsUnionOf<SL, SR>` | Output dims must be the union of both inputs |
+| `t.add(rhs)` | `SR: Subset<S>` | rhs dims must all be in `t`'s dims; output keeps `S` |
+| `lhs + rhs` | (runtime) | Same rule as `t.add(rhs)`, checked at runtime: panics on a rhs-only dim |
 | `matmul(lhs, rhs)` | `SL: NameList`, `SR: NameList`, `Ret: IntoNamedResult` | Shared dims not in output are contracted; shared dims in output are batched. Supports multi-dim contraction and `f32` return for full contraction |
 | `dot(a, b)` | `SL: Exclusive<SR, Out>`, `SR: Exclusive<SL, Out>` | All shared dims are contracted; result driven by return type (`f32` or `NamedTensor`) |
 | `sum(t)` | `S: Contains<C>`, `S: Remove<C, Output=Out>` | The summed dim must exist; output type has it removed |

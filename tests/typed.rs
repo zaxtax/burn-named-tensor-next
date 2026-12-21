@@ -541,7 +541,7 @@ fn add_operator_broadcast() {
         NamedTensor::new(Tensor::ones(Shape::new([3usize, 5]), &dev));
     let bias: NamedTensor<dims![N], 1> =
         NamedTensor::new(Tensor::from_data([1.0f32, 2.0, 3.0, 4.0, 5.0], &dev));
-    let out = mat + bias;
+    let out = mat.add(bias);
     assert_eq!(out.dim_names(), &["M", "N"]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
 }
@@ -1042,6 +1042,7 @@ fn cumsum_prefix_sum() {
         true,
     );
 }
+
 // ── Compile-time-checked element-wise methods ──
 //
 // `t.add(rhs)` / `.sub()` / `.mul()` / `.div()` require `rhs`'s dims to be a
@@ -1121,3 +1122,30 @@ fn checked_method_permutes_rhs() {
     );
 }
 
+#[test]
+fn operator_panics_on_rhs_only_dim() {
+    let dev = dev();
+    let a: NamedTensor<dims![M, N], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([3usize, 5]), &dev));
+    // `K` is only on the rhs: operators keep the lhs dim list, so it cannot be
+    // broadcast into the output and must be rejected rather than dropped.
+    let b: NamedTensor<dims![N, K], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([5usize, 7]), &dev));
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a + b));
+    let msg = *res.unwrap_err().downcast::<String>().unwrap();
+    assert!(msg.contains("rhs dims [\"K\"] are not present in lhs dims"), "got: {msg}");
+    assert!(msg.contains("`.add()`"), "panic should point at the checked method: {msg}");
+}
+
+#[test]
+fn operator_panic_names_the_incompatible_dim() {
+    let dev = dev();
+    let a: NamedTensor<dims![M, N], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 5]), &dev));
+    let b: NamedTensor<dims![M], 1> =
+        NamedTensor::new(Tensor::ones(Shape::new([3usize]), &dev));
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a + b));
+    let msg = *res.unwrap_err().downcast::<String>().unwrap();
+    // reports the dim name and both sizes, not burn's positional `dimension '0'`
+    assert!(msg.contains("dim `M` has incompatible sizes (lhs 2, rhs 3)"), "got: {msg}");
+}
