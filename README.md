@@ -110,8 +110,8 @@ be supplied explicitly at runtime.
 | **Import** | `use named_tensor::typed::*;` | Re-exported at crate root (`use named_tensor::*;`) |
 | **`matmul`** | Contracted dims inferred from the return-type annotation | Contracted dim(s) passed explicitly: `matmul(x, w, "Hidden")` |
 | **`dot`** | Arbitrary-rank contraction; return type selects `f32` or `NamedTensor` | Rank-1 only; always returns `f32` |
-| **`sum`** | Reduced dim inferred from return type: `sum::<SeqLen, _, _, _, 2, 1>(t)` | Explicit string: `sum(t, "SeqLen")` |
-| **`mean`** | Reduced dims inferred from return type: `t.mean::<dims![SeqLen], _, _, 1>()` | Explicit argument to the method: `t.mean(["SeqLen"])` |
+| **`sum`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `sum::<dims![SeqLen], _, _, _, 2, 1>(t)` | Explicit string: `sum(t, "SeqLen")` |
+| **`mean`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `t.mean::<dims![SeqLen], _, _, 1>()` | Explicit argument to the method: `t.mean(["SeqLen"])` |
 | **`squeeze`** | Dims to drop named explicitly: `t.squeeze::<dims![Batch], _, _, 2>()`, or one at a time with `t.squeeze_dim(Batch)` | Drops all size-1 dims: `t.squeeze::<2>()`, or one by name: `t.squeeze_dim("Batch")` |
 | **`slice`** | Spec dims compile-checked: `t.slice(s![SeqLen => 5..10])` | String keys, runtime-checked: `t.slice(s!["SeqLen" => 5..10])` |
 | **`isel_by`** | Output dim list computed by `Remove`: `t.isel_by(SeqLen, -1)` | Output rank annotated: `let r: NamedTensor<2> = t.isel_by("SeqLen", -1)` |
@@ -301,8 +301,9 @@ let _: f32 = dot(u, v);
 ```rust
 let t: NamedTensor<dims![M, N], 2> = ...;
 
-// ERROR: Contains<K, _> not satisfied for dims![M, N]
-let s = sum::<K, _, _, _, 2, 1>(t);
+// ERROR: cannot remove dim `K`, it is not present in the dimension list
+// (the `Ks` argument is a dim list, not a single dim)
+let s = sum::<dims![K], _, _, _, 2, 1>(t);
 ```
 
 ### Slicing by a dim the tensor doesn't have
