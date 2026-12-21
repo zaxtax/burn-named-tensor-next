@@ -1,7 +1,7 @@
 use burn::prelude::*;
 use burn::tensor::{Element, Slice, activation};
 use std::marker::PhantomData;
-use std::ops::{Add, Div, Mul, Sub};
+use std::ops::{Add, Div, Mul, Neg, Sub};
 
 use super::dims::*;
 use super::ops::NamedOut;
@@ -298,8 +298,9 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         NamedTensor::new(self.inner.abs())
     }
     /// Element-wise negation: `-x`.
+    #[allow(clippy::should_implement_trait)]
     pub fn neg(self) -> Self {
-        NamedTensor::new(self.inner.neg())
+        <Self as Neg>::neg(self)
     }
     /// Element-wise sign: `1`, `0`, or `-1`.
     pub fn sign(self) -> Self {
@@ -519,3 +520,15 @@ impl_op!(Add, add, +);
 impl_op!(Sub, sub, -);
 impl_op!(Mul, mul, *);
 impl_op!(Div, div, /);
+
+impl<S, const D: usize> Neg for NamedTensor<S, D> {
+    type Output = Self;
+
+    fn neg(self) -> Self::Output {
+        NamedTensor {
+            inner: self.inner.neg(),
+            names: self.names,
+            _s: PhantomData,
+        }
+    }
+}

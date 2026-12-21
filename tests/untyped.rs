@@ -1023,3 +1023,28 @@ fn cumsum_prefix_sum() {
         true,
     );
 }
+
+#[test]
+fn neg_preserves_names() {
+    let dev = dev();
+    let a: NamedTensor<2> =
+        NamedTensor::from_floats(["M", "N"], vec![1.0f32, -2.0, 3.0, -4.0], [2usize, 2], &dev);
+    let b = -a;
+    assert_eq!(b.names(), &["M".to_string(), "N".to_string()]);
+    assert_eq!(b.shape().to_vec(), [2, 2]);
+    b.inner
+        .into_data()
+        .assert_eq(&TensorData::from([[-1.0f32, 2.0], [-3.0, 4.0]]), true);
+}
+
+#[test]
+fn neg_rank1_and_roundtrip() {
+    let dev = dev();
+    let a: NamedTensor<1> =
+        NamedTensor::from_floats(["Features"], vec![1.5f32, -2.5], [2usize], &dev);
+    let back = -(-a);
+    assert_eq!(back.names(), &["Features".to_string()]);
+    back.inner
+        .into_data()
+        .assert_eq(&TensorData::new(vec![1.5f32, -2.5], [2usize]), true);
+}

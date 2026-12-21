@@ -1149,3 +1149,32 @@ fn operator_panic_names_the_incompatible_dim() {
     // reports the dim name and both sizes, not burn's positional `dimension '0'`
     assert!(msg.contains("dim `M` has incompatible sizes (lhs 2, rhs 3)"), "got: {msg}");
 }
+
+#[test]
+fn neg_preserves_names() {
+    let dev = dev();
+    let a: NamedTensor<dims![M, N], 2> = NamedTensor::from_data(
+        TensorData::new(vec![1.0f32, -2.0, 3.0, -4.0], [2usize, 2]),
+        &dev,
+    );
+    let b = -a;
+    assert_eq!(b.dim_names(), &["M", "N"]);
+    assert_eq!(b.shape().to_vec(), [2, 2]);
+    b.inner
+        .into_data()
+        .assert_eq(&TensorData::from([[-1.0f32, 2.0], [-3.0, 4.0]]), true);
+}
+
+#[test]
+fn neg_rank1_and_roundtrip() {
+    let dev = dev();
+    let a: NamedTensor<dims![Features], 1> =
+        NamedTensor::from_floats(vec![1.5f32, -2.5, 0.0], [3usize], &dev);
+    let b = -a;
+    assert_eq!(b.dim_names(), &["Features"]);
+    let back = -b;
+    assert_eq!(back.dim_names(), &["Features"]);
+    back.inner
+        .into_data()
+        .assert_eq(&TensorData::new(vec![1.5f32, -2.5, 0.0], [3usize]), true);
+}

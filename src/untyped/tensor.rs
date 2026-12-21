@@ -1,6 +1,6 @@
 use burn::prelude::*;
 use burn::tensor::{Element, Shape, Slice, activation};
-use std::ops::{Add, Div, Mul, Sub};
+use std::ops::{Add, Div, Mul, Neg, Sub};
 
 use super::ops::{align, axis_of, perm_of, permute_by, to_array};
 
@@ -262,8 +262,9 @@ impl<const D: usize> NamedTensor<D> {
         Self::from_parts(self.names, self.inner.abs())
     }
     /// Element-wise negation: `-x`.
+    #[allow(clippy::should_implement_trait)]
     pub fn neg(self) -> Self {
-        Self::from_parts(self.names, self.inner.neg())
+        <Self as Neg>::neg(self)
     }
     /// Element-wise sign: `1`, `0`, or `-1`.
     pub fn sign(self) -> Self {
@@ -392,3 +393,11 @@ impl_op!(Add, add, +);
 impl_op!(Sub, sub, -);
 impl_op!(Mul, mul, *);
 impl_op!(Div, div, /);
+
+impl<const D: usize> Neg for NamedTensor<D> {
+    type Output = Self;
+
+    fn neg(self) -> Self::Output {
+        NamedTensor::from_parts(self.names, self.inner.neg())
+    }
+}
