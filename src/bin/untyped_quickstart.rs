@@ -1,6 +1,6 @@
 use burn::tensor::{Shape, Tensor};
-use named_tensor::{NamedTensor, ScalarTensor, matmul, s, sum_dims};
-
+use named_tensor::s;
+use named_tensor::untyped::*;
 
 fn main() {
     let dev = Default::default();

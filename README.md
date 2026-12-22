@@ -75,7 +75,8 @@ The same operations with `&str` dim names, checked at runtime. Useful when dim n
 
 ```rust
 use burn::tensor::{Shape, Tensor};
-use named_tensor::{matmul, s, sum_dims, NamedTensor, ScalarTensor};
+use named_tensor::s;
+use named_tensor::untyped::*;
 
 let dev = Default::default();
 
@@ -125,7 +126,7 @@ does.
 | Capability | Typed (`named_tensor::typed`) | Untyped (`named_tensor`) |
 |---|---|---|
 | **Struct** | `NamedTensor<S, D>`: dim list `S` is in the type | `NamedTensor<D>`: dims stored as strings at runtime |
-| **Import** | `use named_tensor::typed::*;` | Re-exported at crate root (`use named_tensor::*;`) |
+| **Import** | `use named_tensor::typed::*;` | `use named_tensor::untyped::*;`; also re-exported at the crate root for `use named_tensor::*;` |
 | **`matmul`** | Contracted dims inferred from the return-type annotation | Contracted dim(s) passed explicitly: `matmul(x, w, "Hidden")` |
 | **`dot`** | Contracts every shared dim name; return type selects `ScalarTensor` or `NamedTensor` | Same rule; surviving rank stated in the annotation: `let s: ScalarTensor = dot(u, v)`, `let o: NamedTensor<2> = dot(a, b)` |
 | **`sum_dims`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `sum_dims::<dims![SeqLen], _, _, _, _, _>(t)` | Explicit string: `sum_dims(t, "SeqLen")` |
