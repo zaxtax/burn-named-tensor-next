@@ -1,5 +1,5 @@
 use burn::prelude::*;
-use burn::tensor::{Element, Slice, activation};
+use burn::tensor::{DType, Element, Slice, activation};
 use std::marker::PhantomData;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
@@ -168,7 +168,11 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         Out: NameList + Rank,
     {
         let axis = find_axis(&self.names, Dm::NAME);
-        NamedTensor::new(self.inner.slice_dim(axis, index).squeeze_dim(axis))
+        let sliced = self.inner.slice_dim(axis, index);
+        let shape = sliced.shape().to_vec();
+        let sizes: [usize; D_OUT] =
+            std::array::from_fn(|i| shape[if i < axis { i } else { i + 1 }]);
+        NamedTensor::new(sliced.reshape::<D_OUT, _>(sizes))
     }
 
     /// Removes dim `Dm` from the tensor. Panics if its size is not 1; use
@@ -179,8 +183,18 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         S: Contains<Dm, I> + Remove<Dm, I, Output = Out>,
         Out: NameList + Rank,
     {
-        let axis = find_axis(&self.names, Dm::NAME);
-        NamedTensor::new(self.inner.squeeze_dim(axis))
+        let name = Dm::NAME;
+        let axis = find_axis(&self.names, name);
+        let shape = self.inner.shape().to_vec();
+        assert_eq!(
+            shape[axis], 1,
+            "named-tensor: cannot squeeze dim '{name}' of shape {shape:?}: size is {}, not 1",
+            shape[axis],
+        );
+        // Reshape rather than call burn's `squeeze_dim`, which refuses rank 0.
+        let sizes: [usize; D_OUT] =
+            std::array::from_fn(|i| shape[if i < axis { i } else { i + 1 }]);
+        NamedTensor::new(self.inner.reshape::<D_OUT, _>(sizes))
     }
 
     /// Removes the dims listed in `Ks`, e.g. `t.squeeze::<dims![M, K], _, _, 1>()`.
@@ -189,17 +203,35 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     /// Unlike burn's `squeeze`, the dims to drop are named explicitly rather
     /// than inferred from runtime sizes: which dims disappear must be known
     /// at compile time, since they are removed from the type.
+    ///
+    /// Listing every dim gives `D_OUT = 0`, a [`ScalarTensor`] holding exactly one
+    /// element; see its `into_scalar`.
     pub fn squeeze<Ks, Out, Idx, const D_OUT: usize>(self) -> NamedTensor<Out, D_OUT>
     where
         Ks: NameList,
         S: RemoveAll<Ks, Idx, Output = Out>,
         Out: NameList + Rank,
     {
-        let axes: Vec<isize> = Ks::names()
-            .iter()
-            .map(|k| find_axis(&self.names, k) as isize)
-            .collect();
-        NamedTensor::new(self.inner.squeeze_dims(&axes))
+        let squeezed = Ks::names();
+        let names = self.names;
+        let shape = self.inner.shape().to_vec();
+        for &name in &squeezed {
+            let axis = find_axis(&names, name);
+            assert_eq!(
+                shape[axis], 1,
+                "named-tensor: cannot squeeze dim '{name}' of shape {shape:?}: size is {}, not 1",
+                shape[axis],
+            );
+        }
+        // Reshape rather than call burn's `squeeze_dims`, which refuses to reach rank 0.
+        let mut kept = (0..names.len())
+            .filter(|&axis| !squeezed.contains(&names[axis]))
+            .map(|axis| shape[axis]);
+        let sizes: [usize; D_OUT] = std::array::from_fn(|_| {
+            kept.next()
+                .expect("named-tensor: D_OUT does not match the dims left by squeeze")
+        });
+        NamedTensor::new(self.inner.reshape::<D_OUT, _>(sizes))
     }
 
     /// Align to the target dim list `Out`, permuting axes and adding size-1
@@ -374,7 +406,7 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
 
     /// Cumulative sum over the named dims in `Ks`, keeping rank and dim list.
     /// Over a single dim this is a running sum; over several it is the
-    /// N-dimensional prefix sum (the "corner" sum — order-independent because
+    /// N-dimensional prefix sum (the "corner" sum, order-independent because
     /// cumsum is linear), mirroring xarray's `cumsum(dim=[...])`.
     ///
     /// ```ignore
@@ -436,7 +468,29 @@ where
     Tensor<D>: std::fmt::Display,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if D == 0 {
+            // burn's rank-0 formatting computes `dims.len() - 1` and underflows.
+            return self.inner.clone().reshape::<1, _>([1]).fmt(f);
+        }
         self.inner.fmt(f)
+    }
+}
+
+// ── Rank 0 ──
+
+/// A scalar-*shaped* tensor: one element, no dims. Not a number, since the element
+/// type stays runtime. Get one by squeezing or reducing every dim, then read it.
+pub type ScalarTensor = NamedTensor<DNil, 0>;
+
+impl ScalarTensor {
+    /// The single element. Shape `[]` means exactly one, so this cannot fail.
+    pub fn into_scalar<E: Element>(self) -> E {
+        self.inner.into_scalar::<E>()
+    }
+
+    /// Element type, to check before reading.
+    pub fn dtype(&self) -> DType {
+        self.inner.dtype()
     }
 }
 

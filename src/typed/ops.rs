@@ -33,7 +33,7 @@ pub type Named<S, const D: usize> = <S as NamedOut<D>>::Out;
 /// assemble the value from a flat tensor.
 ///
 /// This lets generic functions use the *return-type annotation* to drive
-/// trait-solver inference — the solver resolves `Ret` first (it's the
+/// trait-solver inference: the solver resolves `Ret` first (it's the
 /// return type), then reads `Ret::Dims` to feed into downstream bounds
 /// like [`Exclusive`].
 pub trait IntoNamedResult: Sized {
@@ -88,7 +88,7 @@ def_binop!(div, "divide", /);
 ///
 /// Shared dims that **are** in the output become batch dims; shared dims
 /// that are **not** in the output are contracted. The return type drives
-/// inference — annotate as `NamedTensor<dims![…], D>` for a partial
+/// inference; annotate as `NamedTensor<dims![…], D>` for a partial
 /// contraction or `f32` for a full one.
 ///
 /// ```text
@@ -215,7 +215,7 @@ where
 /// At compile time, [`Exclusive`] checks that every dim in each input is either
 /// **shared** (present in the other input, contracted away) or **exclusive**
 /// (present in the output dims, kept). If a dim appears in both the other input
-/// AND the output, the compiler reports ambiguity — a contracted dim shouldn't
+/// AND the output, the compiler reports ambiguity, since a contracted dim shouldn't
 /// survive. If a dim is in neither, it reports an unsatisfied bound.
 ///
 /// The return type drives inference: annotate as `f32` for a full contraction
@@ -417,7 +417,7 @@ where
 
 /// Concatenate tensors along the existing dim `Dm`. All inputs share the
 /// same dim list `S` (and thus the same axis order), so no alignment is
-/// needed — the dim to grow is named, eliminating the positional `dim=`
+/// needed: the dim to grow is named, eliminating the positional `dim=`
 /// foot-gun. The output has the same dim list `S`; the concat dim's size is
 /// the sum of the inputs' sizes along it.
 ///
@@ -438,7 +438,7 @@ where
 
 /// Stack tensors along a *new* dim `New`, prepended to the front of the dim
 /// list. All inputs share the same dim list `S`; the output is
-/// `DCons<New, S>` — the new dim gets a semantic name, unlike positional
+/// `DCons<New, S>`, so the new dim gets a semantic name, unlike positional
 /// `stack` where it is an anonymous axis 0.
 ///
 /// `D_OUT` must equal `D + 1` (the new dim adds one rank). To place the new
@@ -458,7 +458,7 @@ where
     NamedTensor::new(Tensor::stack::<D_OUT>(inners, 0))
 }
 
-/// Rename dim `Old` to `New` — zero cost.
+/// Rename dim `Old` to `New`, zero cost.
 pub fn rename<Old, New, Out, S, Idx, const D: usize>(
     t: NamedTensor<S, D>,
 ) -> NamedTensor<Out, D>

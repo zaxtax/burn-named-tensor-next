@@ -7,13 +7,13 @@ dim!(Batch, SeqLen, Hidden, Vocab);
 fn main() {
     let dev = Default::default();
 
-    // Create named tensors — the type *is* the documentation
+    // Create named tensors: the type *is* the documentation
     let x: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =
         NamedTensor::new(Tensor::ones(Shape::new([2, 10, 64]), &dev));
     let w: NamedTensor<dims![Hidden, Vocab], 2> =
         NamedTensor::new(Tensor::ones(Shape::new([64, 1000]), &dev));
 
-    // matmul contracts over `Hidden` (shared, not in output) — result is dims![Batch, SeqLen, Vocab]
+    // matmul contracts over `Hidden` (shared, not in output), so the result is dims![Batch, SeqLen, Vocab]
     let logits: NamedTensor<dims![Batch, SeqLen, Vocab], 3> = matmul(x, w);
 
     // Element-wise ops align the rhs into the lhs dim list by name and keep the

@@ -1,7 +1,7 @@
 use burn::prelude::*;
 use std::collections::HashSet;
 
-use super::tensor::NamedTensor;
+use super::tensor::{NamedTensor, ScalarTensor};
 
 pub(crate) fn axis_of(names: &[String], name: &str) -> usize {
     names
@@ -211,19 +211,16 @@ pub fn matmul<C: IntoContract, const DL: usize, const DR: usize, const D_OUT: us
     NamedTensor::from_parts(to_array(out_names), result)
 }
 
-/// Dot product of two rank-1 tensors sharing the same dim name.
-pub fn dot(lhs: NamedTensor<1>, rhs: NamedTensor<1>) -> f32 {
+/// Dot product of two rank-1 tensors sharing the same dim name, as a
+/// [`ScalarTensor`]: read it with `into_scalar::<E>()` to choose the element type.
+pub fn dot(lhs: NamedTensor<1>, rhs: NamedTensor<1>) -> ScalarTensor {
     assert_eq!(
         lhs.names[0], rhs.names[0],
         "dot: dim name mismatch: '{}' vs '{}'",
         lhs.names[0], rhs.names[0]
     );
-    assert_eq!(
-        lhs.inner.shape().to_vec()[0],
-        rhs.inner.shape().to_vec()[0],
-        "dot: size mismatch"
-    );
-    (lhs.inner * rhs.inner).sum().into_scalar::<f32>()
+    assert_eq!(lhs.inner.dims(), rhs.inner.dims(), "dot: size mismatch");
+    NamedTensor::from_parts([], (lhs.inner * rhs.inner).sum().reshape::<0, _>([0usize; 0]))
 }
 
 fn reduce_impl<C, const D: usize, const D_OUT: usize>(

@@ -109,7 +109,7 @@ be supplied explicitly at runtime.
 | **Struct** | `NamedTensor<S, D>`: dim list `S` is in the type | `NamedTensor<D>`: dims stored as strings at runtime |
 | **Import** | `use named_tensor::typed::*;` | Re-exported at crate root (`use named_tensor::*;`) |
 | **`matmul`** | Contracted dims inferred from the return-type annotation | Contracted dim(s) passed explicitly: `matmul(x, w, "Hidden")` |
-| **`dot`** | Arbitrary-rank contraction; return type selects `f32` or `NamedTensor` | Rank-1 only; always returns `f32` |
+| **`dot`** | Arbitrary-rank contraction; return type selects `f32` or `NamedTensor` | Rank-1 only; returns a `ScalarTensor`, read with `.into_scalar::<f32>()` |
 | **`sum`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `sum::<dims![SeqLen], _, _, _, 2, 1>(t)` | Explicit string: `sum(t, "SeqLen")` |
 | **`mean`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `t.mean::<dims![SeqLen], _, _, 1>()` | Explicit argument to the method: `t.mean(["SeqLen"])` |
 | **`squeeze`** | Dims to drop named explicitly: `t.squeeze::<dims![Batch], _, _, 2>()`, or one at a time with `t.squeeze_dim(Batch)` | Drops all size-1 dims: `t.squeeze::<2>()`, or one by name: `t.squeeze_dim("Batch")` |

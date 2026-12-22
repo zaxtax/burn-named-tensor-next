@@ -4,4 +4,4 @@ pub mod tensor;
 
 pub use dims::*;
 pub use ops::*;
-pub use tensor::NamedTensor;
+pub use tensor::{NamedTensor, ScalarTensor};

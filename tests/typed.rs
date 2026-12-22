@@ -1,9 +1,9 @@
 #![allow(clippy::type_complexity)]
 
-use burn::tensor::{Shape, Tensor, TensorData};
+use burn::tensor::{DType, Shape, Tensor, TensorData};
 use named_tensor::typed::{
-    NamedTensor, add, align_as, align_to, concat, div, dot, matmul, mul, permute, rename, stack,
-    sub, sum,
+    NamedTensor, ScalarTensor, add, align_as, align_to, concat, div, dot, matmul, mul, permute,
+    rename, stack, sub, sum,
 };
 use named_tensor::{dim, dims, s};
 
@@ -734,6 +734,11 @@ fn isel_by_drops_the_named_dim() {
         &TensorData::from([[3.0f32, 7.0, 11.0], [15.0, 19.0, 23.0]]),
         true,
     );
+
+    // Selecting along the only dim leaves rank 0.
+    let v: NamedTensor<dims![N], 1> = NamedTensor::new(Tensor::from_data([7.0f32, 8.0], &dev));
+    let scalar: ScalarTensor = v.isel_by(N, -1);
+    assert_eq!(scalar.into_scalar::<f32>(), 8.0);
 }
 
 #[test]
@@ -828,10 +833,15 @@ fn squeeze_dim_removes_a_unit_dim() {
     let out: NamedTensor<dims![M, N], 2> = t.squeeze_dim(Batch);
     assert_eq!(out.dim_names(), &["M", "N"]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
+
+    // Removing the only dim gives a rank-0 tensor.
+    let t: NamedTensor<dims![Batch], 1> = NamedTensor::new(Tensor::from_data([4.0f32], &dev));
+    let scalar: ScalarTensor = t.squeeze_dim(Batch);
+    assert_eq!(scalar.into_scalar::<f32>(), 4.0);
 }
 
 #[test]
-#[should_panic(expected = "size is not 1")]
+#[should_panic(expected = "cannot squeeze dim 'M' of shape [3, 5]: size is 3, not 1")]
 fn squeeze_dim_panics_on_non_unit_dim() {
     let dev = dev();
     let t: NamedTensor<dims![M, N], 2> =
@@ -847,6 +857,33 @@ fn squeeze_removes_the_listed_dims() {
     let out: NamedTensor<dims![M, N], 2> = t.squeeze::<dims![Batch, K], _, _, 2>();
     assert_eq!(out.dim_names(), &["M", "N"]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
+}
+
+#[test]
+fn squeeze_every_dim_gives_a_rank0_tensor() {
+    let dev = dev();
+    let inner: Tensor<2> = Tensor::from_data([[2.5f32]], &dev);
+    let t: NamedTensor<dims![Batch, K], 2> = NamedTensor::new(inner.cast(DType::F64));
+    let out: ScalarTensor = t.squeeze::<dims![Batch, K], _, _, 0>();
+    assert!(out.dim_names().is_empty());
+    assert!(out.shape().to_vec().is_empty());
+    assert_eq!(out.dtype(), DType::F64);
+    assert_eq!(out.clone().into_scalar::<f64>(), 2.5);
+    assert_eq!(
+        out.inner.clone().into_data().try_to_vec::<f64>().unwrap(),
+        vec![2.5]
+    );
+    // Rank-0 formatting underflows in burn, so this covers our Display guard.
+    assert!(format!("{out}").contains("2.5"));
+}
+
+#[test]
+#[should_panic(expected = "cannot squeeze dim 'M' of shape [3, 5]: size is 3, not 1")]
+fn squeeze_every_dim_panics_on_non_unit_dim() {
+    let dev = dev();
+    let t: NamedTensor<dims![M, N], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([3usize, 5]), &dev));
+    let _: ScalarTensor = t.squeeze::<dims![M, N], _, _, 0>();
 }
 
 // ── align_to / align_as ──

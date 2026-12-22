@@ -113,12 +113,12 @@ impl<D: DimName, Rest: UntypedSliceSpec> UntypedSliceSpec for (DimSlice<D>, Rest
 /// Named slice spec constructor, xarray-style: dims are addressed by name, in
 /// any order, and unmentioned dims are kept whole.
 ///
-/// * `s![Batch => 0..16, SeqLen => 5..10]` — typed spec (compile-checked
+/// * `s![Batch => 0..16, SeqLen => 5..10]`: typed spec (compile-checked
 ///   against the tensor's dim list)
-/// * `s!["Batch" => 0..16]` — string-keyed spec for untyped tensors
+/// * `s!["Batch" => 0..16]`: string-keyed spec for untyped tensors
 ///   (runtime-checked)
-/// * `s![Batch => 0..16;2]` — per-dim step, like burn's `s!`
-/// * `s![0..24;2]` — single bare extent, producing a plain [`Slice`] for
+/// * `s![Batch => 0..16;2]`: per-dim step, like burn's `s!`
+/// * `s![0..24;2]`: single bare extent, producing a plain [`Slice`] for
 ///   name-taking methods like `slice_by`
 ///
 /// Ranges support negative indices counting from the end, as in burn's `s!`.

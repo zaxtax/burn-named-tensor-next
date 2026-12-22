@@ -65,14 +65,14 @@ impl<H: DimName, T: NameList> NameList for DCons<H, T> {
 #[diagnostic::on_unimplemented(
     message = "dim `{D}` is not present in this tensor's dimension list",
     label = "dim `{D}` missing here",
-    note = "double-check the dim markers on this `NamedTensor` — `{D}` must appear in its `dims![…]` list"
+    note = "double-check the dim markers on this `NamedTensor`: `{D}` must appear in its `dims![…]` list"
 )]
 pub trait Contains<D, Idx> {}
 impl<D, T> Contains<D, Here> for DCons<D, T> {}
 impl<H, D, T, I> Contains<D, There<I>> for DCons<H, T> where T: Contains<D, I> {}
 
 #[diagnostic::on_unimplemented(
-    message = "cannot remove dim `{D}` — it is not present in the dimension list",
+    message = "cannot remove dim `{D}`: it is not present in the dimension list",
     note = "this usually appears alongside a `Contains<{D}, _>` error on the same line; fixing the missing dim resolves both"
 )]
 pub trait Remove<D, Idx> {
@@ -119,7 +119,7 @@ where
 ///   compiler reports an unsatisfied bound.
 #[diagnostic::on_unimplemented(
     message = "cannot partition `{Self}` into shared/exclusive dims given `{Other}` and output `{Out}`",
-    note = "each dim in `{Self}` must be shared (in `{Other}`, contracted) or exclusive (in `{Out}`, kept) — but not both and not neither"
+    note = "each dim in `{Self}` must be shared (in `{Other}`, contracted) or exclusive (in `{Out}`, kept), but not both and not neither"
 )]
 pub trait Exclusive<Other, Out, Idx> {
     type Output;
@@ -127,7 +127,7 @@ pub trait Exclusive<Other, Out, Idx> {
 impl<Other, Out> Exclusive<Other, Out, ()> for DNil {
     type Output = DNil;
 }
-/// Dim `H` is shared with `Other` — contracted away, not in output.
+/// Dim `H` is shared with `Other`: contracted away, not in output.
 impl<H, T, Other, Out, IH, IT> Exclusive<Other, Out, (IsShared, IH, IT)> for DCons<H, T>
 where
     Other: Contains<H, IH>,
@@ -135,7 +135,7 @@ where
 {
     type Output = <T as Exclusive<Other, Out, IT>>::Output;
 }
-/// Dim `H` is exclusive to `Self` — kept in output.
+/// Dim `H` is exclusive to `Self`: kept in output.
 impl<H, T, Other, Out, IO, IT> Exclusive<Other, Out, (IsExclusive, IO, IT)> for DCons<H, T>
 where
     Out: Contains<H, IO>,
@@ -161,7 +161,7 @@ where
 #[diagnostic::on_unimplemented(
     message = "output dims `{Self}` are not a valid union of `{SL}` and `{SR}`",
     label = "output `{Self}` must contain every dim from both inputs",
-    note = "the annotated output dimension list must be a superset of both `{SL}` and `{SR}` — add any missing dim from either side to your output annotation"
+    note = "the annotated output dimension list must be a superset of both `{SL}` and `{SR}`; add any missing dim from either side to your output annotation"
 )]
 pub trait IsUnionOf<SL, SR, Idx> {}
 impl<Out, SL, SR, LIdx, RIdx> IsUnionOf<SL, SR, (LIdx, RIdx)> for Out
@@ -172,8 +172,8 @@ where
 }
 
 #[diagnostic::on_unimplemented(
-    message = "cannot rename dim `{Old}` to `{New}` — `{Old}` is not present in the dimension list",
-    note = "`rename` requires the old dim to exist. If you're trying to introduce a brand-new dim, `rename` is not the right tool — construct a fresh `NamedTensor` with the desired marker instead"
+    message = "cannot rename dim `{Old}` to `{New}`: `{Old}` is not present in the dimension list",
+    note = "`rename` requires the old dim to exist. If you're trying to introduce a brand-new dim, `rename` is not the right tool; construct a fresh `NamedTensor` with the desired marker instead"
 )]
 pub trait ReplaceFirst<Old, New, Idx> {
     type Output;

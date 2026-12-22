@@ -1,4 +1,4 @@
-use burn::tensor::{Shape, Tensor, TensorData};
+use burn::tensor::{DType, Shape, Tensor, TensorData};
 use named_tensor::{self as untyped, NamedTensor};
 
 
@@ -272,8 +272,17 @@ fn dot_product() {
         ["Features"],
         Tensor::from_data([0.25f32, 0.5, 0.75, 1.0], &dev),
     );
-    let result = untyped::dot(u, v);
-    assert!((result - 7.5).abs() < 1e-4, "expected 7.5, got {result}");
+    let result: untyped::ScalarTensor = untyped::dot(u, v);
+    assert!((result.into_scalar::<f32>() - 7.5).abs() < 1e-4);
+
+    // The element type is preserved; the read site picks it.
+    let a: Tensor<1> = Tensor::from_data([1.0f32, 2.0], &dev);
+    let b: Tensor<1> = Tensor::from_data([3.0f32, 4.0], &dev);
+    let d = untyped::dot(
+        NamedTensor::<1>::new(["Features"], a.cast(DType::F64)),
+        NamedTensor::<1>::new(["Features"], b.cast(DType::F64)),
+    );
+    assert_eq!(d.into_scalar::<f64>(), 11.0);
 }
 
 #[test]
@@ -512,12 +521,17 @@ fn mean_reduce() {
             &dev,
         ),
     );
-    let m: NamedTensor<1> = t.mean(["SeqLen"]);
+    let m: NamedTensor<1> = t.clone().mean(["SeqLen"]);
     assert_eq!(m.names(), &["Features".to_string()]);
     assert_eq!(m.shape().to_vec(), [4]);
     // mean over SeqLen: [(1+5)/2, (2+6)/2, (3+7)/2, (4+8)/2] = [3, 4, 5, 6]
     let val: f32 = m.inner.mean().into_scalar();
     assert!((val - 4.5).abs() < 1e-4, "expected 4.5, got {val}");
+
+    // Contracting every dim gives a rank-0 tensor holding the same mean.
+    let all: NamedTensor<0> = t.mean(["SeqLen", "Features"]);
+    assert!(all.names().is_empty());
+    assert_eq!(all.into_scalar::<f32>(), 4.5);
 }
 
 #[test]
@@ -656,6 +670,11 @@ fn isel_by_drops_the_named_dim() {
         &TensorData::from([18.0f32, 19.0, 20.0, 21.0, 22.0, 23.0]),
         true,
     );
+
+    // Selecting along the only dim leaves rank 0.
+    let v = NamedTensor::<1>::new(["N"], Tensor::from_data([7.0f32, 8.0], &dev()));
+    let scalar: NamedTensor<0> = v.isel_by("N", -1);
+    assert_eq!(scalar.into_scalar::<f32>(), 8.0);
 }
 
 #[test]
@@ -694,7 +713,7 @@ fn concat_along_named_dim() {
 #[test]
 fn concat_aligns_differing_axis_orders() {
     let dev = dev();
-    // `a` is (M, N), `b` is (N, M) — concat aligns by name first.
+    // `a` is (M, N), `b` is (N, M); concat aligns by name first.
     let a = NamedTensor::<2>::new(
         ["M", "N"],
         Tensor::from_data(
@@ -757,6 +776,11 @@ fn squeeze_dim_removes_a_unit_dim() {
     let out: NamedTensor<2> = t.squeeze_dim("Batch");
     assert_eq!(out.names(), &["M".to_string(), "N".to_string()]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
+
+    // Removing the only dim gives a rank-0 tensor.
+    let t = NamedTensor::<1>::new(["Batch"], Tensor::from_data([4.0f32], &dev));
+    let scalar: NamedTensor<0> = t.squeeze_dim("Batch");
+    assert_eq!(scalar.into_scalar::<f32>(), 4.0);
 }
 
 #[test]
@@ -778,6 +802,23 @@ fn squeeze_panics_on_rank_mismatch() {
     let t = NamedTensor::<2>::new(["M", "N"], Tensor::ones(Shape::new([3usize, 5]), &dev));
     // No unit dims, so squeezing to rank 1 is a runtime error.
     let _: NamedTensor<1> = t.squeeze();
+}
+
+#[test]
+fn squeeze_every_dim_gives_a_rank0_tensor() {
+    let dev = dev();
+    let inner: Tensor<2> = Tensor::from_data([[2.5f32]], &dev);
+    let t = NamedTensor::<2>::new(["Batch", "K"], inner.cast(DType::F64));
+    let out: NamedTensor<0> = t.squeeze();
+    assert!(out.names().is_empty());
+    assert_eq!(out.inner.dtype(), DType::F64);
+    assert_eq!(out.clone().into_scalar::<f64>(), 2.5);
+    assert_eq!(
+        out.inner.clone().into_data().try_to_vec::<f64>().unwrap(),
+        vec![2.5]
+    );
+    // Rank-0 formatting underflows in burn, so this covers our Display guard.
+    assert!(format!("{out}").contains("2.5"));
 }
 
 // ── align_to / align_as ──
