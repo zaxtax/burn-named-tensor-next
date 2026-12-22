@@ -69,6 +69,9 @@ impl<H: DimName, T: NameList> NameList for DCons<H, T> {
 )]
 pub trait Contains<D, Idx> {}
 impl<D, T> Contains<D, Here> for DCons<D, T> {}
+// Recursive step only: the base impl stays recommendable so rustc blames this
+// trait, which can name the dim; marking the base impl loses the name at `Subset`.
+#[diagnostic::do_not_recommend]
 impl<H, D, T, I> Contains<D, There<I>> for DCons<H, T> where T: Contains<D, I> {}
 
 #[diagnostic::on_unimplemented(
@@ -81,6 +84,7 @@ pub trait Remove<D, Idx> {
 impl<D, T> Remove<D, Here> for DCons<D, T> {
     type Output = T;
 }
+#[diagnostic::do_not_recommend]
 impl<H, D, T, I> Remove<D, There<I>> for DCons<H, T>
 where
     T: Remove<D, I>,
@@ -98,6 +102,7 @@ pub trait RemoveAll<Ks, Idx> {
 impl<S> RemoveAll<DNil, ()> for S {
     type Output = S;
 }
+#[diagnostic::do_not_recommend]
 impl<S, KH, KT, IH, IT> RemoveAll<DCons<KH, KT>, (IH, IT)> for S
 where
     S: Remove<KH, IH>,
@@ -128,6 +133,7 @@ impl<Other, Out> Exclusive<Other, Out, ()> for DNil {
     type Output = DNil;
 }
 /// Dim `H` is shared with `Other`: contracted away, not in output.
+#[diagnostic::do_not_recommend]
 impl<H, T, Other, Out, IH, IT> Exclusive<Other, Out, (IsShared, IH, IT)> for DCons<H, T>
 where
     Other: Contains<H, IH>,
@@ -136,6 +142,7 @@ where
     type Output = <T as Exclusive<Other, Out, IT>>::Output;
 }
 /// Dim `H` is exclusive to `Self`: kept in output.
+#[diagnostic::do_not_recommend]
 impl<H, T, Other, Out, IO, IT> Exclusive<Other, Out, (IsExclusive, IO, IT)> for DCons<H, T>
 where
     Out: Covers<H, IO>,
@@ -152,6 +159,7 @@ where
 )]
 pub trait Covers<D, Idx> {}
 impl<D, T> Covers<D, Here> for DCons<D, T> {}
+#[diagnostic::do_not_recommend]
 impl<H, D, T, I> Covers<D, There<I>> for DCons<H, T> where T: Covers<D, I> {}
 
 #[diagnostic::on_unimplemented(
@@ -190,6 +198,7 @@ pub trait ReplaceFirst<Old, New, Idx> {
 impl<Old, New, T> ReplaceFirst<Old, New, Here> for DCons<Old, T> {
     type Output = DCons<New, T>;
 }
+#[diagnostic::do_not_recommend]
 impl<H, Old, New, T, I> ReplaceFirst<Old, New, There<I>> for DCons<H, T>
 where
     T: ReplaceFirst<Old, New, I>,
