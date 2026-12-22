@@ -49,8 +49,8 @@ impl StrSlice {
 /// runtime from the tensor's dim names.
 #[diagnostic::on_unimplemented(
     message = "not a valid named slice spec for this tensor",
-    label = "expected `s![Dim => range, …]` entries whose dims all appear in the tensor's dim list",
-    note = "string-keyed entries (`s![\"M\" => …]`) only work on untyped tensors; typed tensors need dim markers (`s![M => …]`)"
+    label = "expected `s![Dim => range, …]` entries with dims from this tensor",
+    note = "string-keyed entries (`s![\"M\" => …]`) only work on untyped tensors; typed tensors need markers (`s![M => …]`)"
 )]
 pub trait SliceSpec<S, Idx> {
     /// Overwrite the entries of `slices` this spec constrains.

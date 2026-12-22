@@ -219,6 +219,10 @@ The `Idx` parameter disambiguates the two impls. The compiler infers the index a
 
 If you try to use a dim that isn't in the list, **there is no valid `Idx` and compilation fails**.
 
+`Covers` is the same ladder with the roles swapped: `Self` is the target dim
+list and `D` is a dim that must survive into it. A separate trait so the error
+names the list that is short, not the tensor that holds the dim.
+
 ### 4. `Remove`: type-level list deletion
 
 ```rust
@@ -284,7 +288,8 @@ dim!(M, N, P);
 let a: NamedTensor<dims![M, N], 2> = ...;
 let b: NamedTensor<dims![M, P], 2> = ...;
 
-// ERROR: P is not in dims![M, N], so IsUnionOf cannot be satisfied
+// ERROR: dim `P` is missing from the dim list
+// (`IsUnionOf` needs the output `dims![M, N]` to cover both inputs)
 let c: NamedTensor<dims![M, N], 2> = add(a, b);
 ```
 
@@ -294,8 +299,9 @@ let c: NamedTensor<dims![M, N], 2> = add(a, b);
 let a: NamedTensor<dims![Batch, SeqLen], 2> = ...;
 let b: NamedTensor<dims![SeqLen, Hidden], 2> = ...;
 
-// ERROR: the trait `Contains<Hidden, _>` is not implemented for `DNil`
-// (Hidden is not in dims![Batch, SeqLen]): `a.add(b)` is checked, not guessed
+// ERROR: dim `Hidden` is missing from the dim list
+// (`Covers<Hidden, _>` is not implemented for `DNil`, i.e. for
+// dims![Batch, SeqLen]): `a.add(b)` is checked against `a`'s dims, not guessed
 let c = a.add(b);
 
 // The operator form compiles but panics, naming both dim lists and pointing
@@ -311,8 +317,9 @@ dim!(Features, Time);
 let u: NamedTensor<dims![Features], 1> = ...;
 let v: NamedTensor<dims![Time], 1> = ...;
 
-// ERROR: with `Ret = ScalarTensor` (Dims = DNil), neither `Features` nor `Time`
-// is shared with the other input or present in the output, so `Exclusive` fails
+// ERROR: dim `Features` is missing from the dim list
+// (`Ret = ScalarTensor` makes the output `DNil`, and `Features` is not shared
+// with `v`; `Time` errors too)
 let _: ScalarTensor = dot(u, v);
 ```
 
@@ -321,7 +328,7 @@ let _: ScalarTensor = dot(u, v);
 ```rust
 let t: NamedTensor<dims![M, N], 2> = ...;
 
-// ERROR: cannot remove dim `K`, it is not present in the dimension list
+// ERROR: cannot remove dim `K`: it is not present in the dimension list
 // (the `Ks` argument is a dim list, not a single dim)
 let s = sum_dims::<dims![K], _, _, _, _, _>(t);
 ```
@@ -344,7 +351,7 @@ silently target the wrong axis.
 ```rust
 let t: NamedTensor<dims![M, N], 2> = ...;
 
-// ERROR: dims![M, N] is not a subset of dims![N, K]: `M` is missing
+// ERROR: dim `M` is missing from the dim list
 let out: NamedTensor<dims![N, K], 2> = align_to(t);
 ```
 
