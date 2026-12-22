@@ -1,0 +1,13 @@
+[package]
+name        = "named-tensor-macros"
+version     = "0.1.0"
+edition     = "2024"
+description = "The `checked_ops` attribute for `named-tensor`"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote       = "1"
+syn         = { version = "2", features = ["full", "fold", "parsing", "printing"] }
