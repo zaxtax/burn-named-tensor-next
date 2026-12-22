@@ -434,8 +434,51 @@ macro_rules! impl_op {
         {
             type Output = NamedTensor<DL>;
 
+            #[track_caller]
             fn $method(self, rhs: NamedTensor<DR>) -> Self::Output {
+                let extra: Vec<&str> = rhs
+                    .names
+                    .iter()
+                    .filter(|n| !self.names.contains(n))
+                    .map(String::as_str)
+                    .collect();
+                assert!(
+                    extra.is_empty(),
+                    concat!(
+                        "operator `",
+                        stringify!($op),
+                        "`: rhs dims {:?} are not present in lhs dims {:?}. ",
+                        "Operators use the lhs dim list as the output type, so a rhs-only ",
+                        "dim cannot be broadcast into it. Use the free functions `add`/`sub`/",
+                        "`mul`/`div` with an annotated output type for union broadcasting."
+                    ),
+                    extra,
+                    self.names,
+                );
+
                 let r = align::<DR, DL>(rhs.inner, &rhs.names, &self.names);
+
+                let lhs_shape = self.inner.shape();
+                let rhs_shape = r.shape();
+                for axis in 0..DL {
+                    let (l, r_size) = (lhs_shape[axis], rhs_shape[axis]);
+                    assert!(
+                        l == r_size || l == 1 || r_size == 1,
+                        concat!(
+                            "operator `",
+                            stringify!($op),
+                            "`: dim `{}` has incompatible sizes (lhs {}, rhs {}) and ",
+                            "cannot broadcast: sizes must be equal, or one of them 1. ",
+                            "Lhs dims {:?}, rhs dims {:?}."
+                        ),
+                        self.names[axis],
+                        l,
+                        r_size,
+                        self.names,
+                        rhs.names,
+                    );
+                }
+
                 NamedTensor::from_parts(self.names, self.inner $op r)
             }
         }

@@ -557,6 +557,7 @@ macro_rules! impl_op {
         {
             type Output = NamedTensor<SL, DL>;
 
+            #[track_caller]
             fn $method(self, rhs: NamedTensor<SR, DR>) -> Self::Output {
                 let extra: Vec<&'static str> = rhs
                     .names

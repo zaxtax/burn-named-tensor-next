@@ -626,6 +626,39 @@ fn div_operator_broadcast() {
     assert!((mean - 5.0).abs() < 1e-4, "expected mean 5.0, got {mean}");
 }
 
+#[test]
+fn operator_panics_on_rhs_only_dim() {
+    let dev = dev();
+    let a = NamedTensor::<2>::new(["M", "N"], Tensor::ones(Shape::new([3usize, 5]), &dev));
+    // `K` is only on the rhs: operators keep the lhs dim list, so it cannot be
+    // broadcast into the output and must be rejected rather than dropped.
+    let b = NamedTensor::<2>::new(["N", "K"], Tensor::ones(Shape::new([5usize, 7]), &dev));
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a + b));
+    let msg = *res.unwrap_err().downcast::<String>().unwrap();
+    assert!(
+        msg.contains("rhs dims [\"K\"] are not present in lhs dims"),
+        "got: {msg}"
+    );
+    assert!(
+        msg.contains("free functions `add`/`sub`/`mul`/`div`"),
+        "panic should point at the free functions: {msg}"
+    );
+}
+
+#[test]
+fn operator_panic_names_the_incompatible_dim() {
+    let dev = dev();
+    let a = NamedTensor::<2>::new(["M", "N"], Tensor::ones(Shape::new([2usize, 5]), &dev));
+    let b = NamedTensor::<1>::new(["M"], Tensor::ones(Shape::new([3usize]), &dev));
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a + b));
+    let msg = *res.unwrap_err().downcast::<String>().unwrap();
+    // reports the dim name and both sizes, not burn's positional `dimension '0'`
+    assert!(
+        msg.contains("dim `M` has incompatible sizes (lhs 2, rhs 3)"),
+        "got: {msg}"
+    );
+}
+
 fn arange_mn(dev: &burn::prelude::Device) -> NamedTensor<2> {
     NamedTensor::new(
         ["M", "N"],
