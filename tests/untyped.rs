@@ -1,5 +1,7 @@
 use burn::tensor::{DType, Shape, Tensor, TensorData};
-use named_tensor::{self as untyped, NamedTensor};
+use named_tensor::{self as untyped, NamedTensor, dim, dims};
+
+dim!(M, N, K);
 
 
 fn dev() -> burn::prelude::Device {
@@ -640,8 +642,12 @@ fn operator_panics_on_rhs_only_dim() {
         "got: {msg}"
     );
     assert!(
-        msg.contains("free functions `add`/`sub`/`mul`/`div`"),
+        msg.contains("the free `add` broadcasts to that list"),
         "panic should point at the free functions: {msg}"
+    );
+    assert!(
+        msg.contains("`dims![M, N, K]`"),
+        "panic should name the output to write: {msg}"
     );
 }
 
@@ -1156,4 +1162,54 @@ fn neg_rank1_and_roundtrip() {
     back.inner
         .into_data()
         .assert_eq(&TensorData::new(vec![1.5f32, -2.5], [2usize]), true);
+}
+
+#[test]
+fn try_align_to_reports_both_directions() {
+    let dev = dev();
+    let t = NamedTensor::<2>::new(["M", "N"], Tensor::ones(Shape::new([2usize, 3]), &dev));
+    let err = t.try_align_to(["N", "K"]).unwrap_err();
+    assert_eq!(err.extra, ["M".to_string()]);
+    assert_eq!(err.missing, ["K".to_string()]);
+    assert_eq!(err.actual, ["M".to_string(), "N".to_string()]);
+    assert_eq!(err.target, ["N".to_string(), "K".to_string()]);
+    assert_eq!(
+        err.to_string(),
+        concat!(
+            "dim `M` is not in target `dims![N, K]`; ",
+            "target dim `K` is not in the dim list `dims![M, N]`"
+        )
+    );
+}
+
+#[test]
+fn try_align_to_inserts_target_only_dims() {
+    let dev = dev();
+    let t = NamedTensor::<1>::new(["M"], Tensor::ones(Shape::new([2usize]), &dev));
+    let out: NamedTensor<2> = t.try_align_to(["M", "N"]).unwrap();
+    assert_eq!(out.names(), &["M".to_string(), "N".to_string()]);
+    assert_eq!(out.shape().to_vec(), [2, 1]);
+}
+
+#[test]
+fn try_to_named_rejects_unequal_sets() {
+    let dev = dev();
+    let t = NamedTensor::<2>::new(["M", "N"], Tensor::ones(Shape::new([2usize, 3]), &dev));
+    let err = t.try_to_named::<dims![M, K]>().unwrap_err();
+    assert_eq!(err.extra, ["N".to_string()]);
+    assert_eq!(err.missing, ["K".to_string()]);
+}
+
+#[test]
+fn try_to_named_permutes_to_the_target_order() {
+    let dev = dev();
+    let data = TensorData::new(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], [2usize, 3]);
+    let t = NamedTensor::<2>::new(["N", "M"], Tensor::from_data(data, &dev));
+    let out: named_tensor::typed::NamedTensor<dims![M, N], 2> = t.try_to_named().unwrap();
+    assert_eq!(out.dim_names(), &["M", "N"]);
+    assert_eq!(out.shape().to_vec(), [3, 2]);
+    out.inner.into_data().assert_eq(
+        &TensorData::new(vec![1.0f32, 4.0, 2.0, 5.0, 3.0, 6.0], [3usize, 2]),
+        true,
+    );
 }

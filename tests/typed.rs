@@ -1199,6 +1199,7 @@ fn operator_panics_on_rhs_only_dim() {
     let msg = *res.unwrap_err().downcast::<String>().unwrap();
     assert!(msg.contains("rhs dims [\"K\"] are not present in lhs dims"), "got: {msg}");
     assert!(msg.contains("`.add()`"), "panic should point at the checked method: {msg}");
+    assert!(msg.contains("`dims![M, N, K]`"), "panic should name the output to write: {msg}");
 }
 
 #[test]

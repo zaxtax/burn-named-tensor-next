@@ -142,18 +142,19 @@ annotation cost against how much the compiler can prove:
 | Form | Dims checked |
 |---|---|
 | `t.add(rhs)` / `.sub()` / `.mul()` / `.div()` | rhs dims must be a subset of `t`'s dims, **at compile time** (`Subset`) |
-| `t + rhs` (and `-`, `*`, `/`) | same rule, **at runtime**: panics naming the offending dim |
+| `t + rhs` (and `-`, `*`, `/`) | same rule, **at runtime**: panics naming the offending dim and the output list to write |
 | `add(lhs, rhs)` (free function) | output must contain both inputs' dims, at compile time |
 
 Operators and methods differ only in *when* the subset relation is proved. Both
 align the rhs into the lhs dim list by name, and both use the lhs dim list as
 the output. `t.add(rhs)` proves the subset at compile time; `t + rhs` cannot,
 because the witness would be an unconstrained impl parameter (`E0207`), so it
-rejects a rhs-only dim with a panic instead of silently dropping it, and
-reports a size clash by dim name (`dim B: lhs 2, rhs 3`) rather than by axis
-position. Use `+` when you write the expression by hand, `.add()` when you want
-the compiler to prove the dims, and the free functions when the output should
-hold dims from both sides.
+rejects a rhs-only dim with a panic instead of silently dropping it, reports a
+size clash by dim name (`dim B: lhs 2, rhs 3`) rather than by axis position, and
+names the output list that would have made the expression legal. Use `+` when
+you write the expression by hand, `.add()` when you want the compiler to prove
+the dims, and the free functions when the output should hold dims from both
+sides.
 
 The free-function check is containment, not an exact union: an annotated output
 is also allowed to introduce a dim that appears in neither input, which then

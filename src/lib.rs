@@ -1,7 +1,9 @@
+pub mod error;
 pub mod slice;
 pub mod typed;
 pub mod untyped;
 
+pub use error::DimMismatch;
 pub use untyped::*;
 
 // Re-export types needed by the `dim!` and `dims!` macros.

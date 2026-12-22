@@ -212,7 +212,16 @@ impl<const D: usize> NamedTensor<D> {
     /// dims for any target dim not present in `self`. Every dim of `self` must
     /// appear in `target`; `target` may contain extra dims.
     ///
-    /// Panics if a dim of `self` is missing from `target`.
+    /// Fails if a dim of `self` is missing from `target`.
+    pub fn try_align_to<const D_OUT: usize>(
+        self,
+        target: [&str; D_OUT],
+    ) -> Result<NamedTensor<D_OUT>, crate::DimMismatch> {
+        super::ops::try_align_to::<D, D_OUT>(self, target)
+    }
+
+    /// [`Self::try_align_to`], panicking if a dim of `self` is missing from
+    /// `target`.
     pub fn align_to<const D_OUT: usize>(self, target: [&str; D_OUT]) -> NamedTensor<D_OUT> {
         super::ops::align_to::<D, D_OUT>(self, target)
     }
@@ -221,21 +230,43 @@ impl<const D: usize> NamedTensor<D> {
     /// for any of `other`'s dims not present in `self`. `other` is borrowed only
     /// for its names.
     ///
-    /// Panics if a dim of `self` is missing from `other`.
+    /// Fails if a dim of `self` is missing from `other`.
+    pub fn try_align_as<const DR: usize>(
+        self,
+        other: &NamedTensor<DR>,
+    ) -> Result<NamedTensor<DR>, crate::DimMismatch> {
+        super::ops::try_align_as::<D, DR>(self, other)
+    }
+
+    /// [`Self::try_align_as`], panicking if a dim of `self` is missing from
+    /// `other`.
     pub fn align_as<const DR: usize>(self, other: &NamedTensor<DR>) -> NamedTensor<DR> {
         super::ops::align_as::<D, DR>(self, other)
     }
 
     /// Convert to a typed [`crate::typed::NamedTensor`], permuting axes to match
-    /// the target dim order. Panics if the name sets don't match.
+    /// the target dim order.
+    ///
+    /// Fails unless the two name sets are equal.
+    pub fn try_to_named<S: crate::typed::NameList + crate::typed::Rank>(
+        self,
+    ) -> Result<crate::typed::NamedTensor<S, D>, crate::DimMismatch> {
+        let from: Vec<String> = self.names.to_vec();
+        let to: Vec<String> = S::names().iter().map(|s| s.to_string()).collect();
+        let mismatch = super::ops::name_mismatch(&from, &to);
+        if !mismatch.extra.is_empty() || !mismatch.missing.is_empty() {
+            return Err(mismatch);
+        }
+        let inner = permute_by(self.inner, &perm_of(&from, &to));
+        Ok(crate::typed::NamedTensor::new(inner))
+    }
+
+    /// [`Self::try_to_named`], panicking unless the two name sets are equal.
     pub fn to_named<S: crate::typed::NameList + crate::typed::Rank>(
         self,
     ) -> crate::typed::NamedTensor<S, D> {
-        let target = S::names();
-        let from: Vec<String> = self.names.to_vec();
-        let to: Vec<String> = target.iter().map(|s| s.to_string()).collect();
-        let inner = permute_by(self.inner, &perm_of(&from, &to));
-        crate::typed::NamedTensor::new(inner)
+        self.try_to_named()
+            .unwrap_or_else(|e| panic!("to_named: {e}"))
     }
 
     // ── Unary ops ──
@@ -442,19 +473,28 @@ macro_rules! impl_op {
                     .filter(|n| !self.names.contains(n))
                     .map(String::as_str)
                     .collect();
-                assert!(
-                    extra.is_empty(),
-                    concat!(
-                        "operator `",
-                        stringify!($op),
-                        "`: rhs dims {:?} are not present in lhs dims {:?}. ",
-                        "Operators use the lhs dim list as the output type, so a rhs-only ",
-                        "dim cannot be broadcast into it. Use the free functions `add`/`sub`/",
-                        "`mul`/`div` with an annotated output type for union broadcasting."
-                    ),
-                    extra,
-                    self.names,
-                );
+                if !extra.is_empty() {
+                    let union: Vec<&str> = self
+                        .names
+                        .iter()
+                        .map(String::as_str)
+                        .chain(extra.iter().copied())
+                        .collect();
+                    panic!(
+                        concat!(
+                            "operator `",
+                            stringify!($op),
+                            "`: rhs dims {:?} are not present in lhs dims {:?}. ",
+                            "The smallest output both operands align to is ",
+                            "`dims![{}]`; the free `",
+                            stringify!($method),
+                            "` broadcasts to that list."
+                        ),
+                        extra,
+                        self.names,
+                        union.join(", "),
+                    );
+                }
 
                 let r = align::<DR, DL>(rhs.inner, &rhs.names, &self.names);
 

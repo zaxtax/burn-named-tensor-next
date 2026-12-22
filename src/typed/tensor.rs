@@ -565,20 +565,30 @@ macro_rules! impl_op {
                     .copied()
                     .filter(|n| !self.names.contains(n))
                     .collect();
-                assert!(
-                    extra.is_empty(),
-                    concat!(
-                        "operator `",
-                        stringify!($op),
-                        "`: rhs dims {:?} are not present in lhs dims {:?}. ",
-                        "Operators use the lhs dim list as the output type, so a rhs-only ",
-                        "dim cannot be broadcast into it. Use `.add()`/`.sub()`/`.mul()`/",
-                        "`.div()` (compile-time checked) or the free functions with an ",
-                        "annotated output type for union broadcasting."
-                    ),
-                    extra,
-                    self.names,
-                );
+                if !extra.is_empty() {
+                    let union: Vec<&str> = self
+                        .names
+                        .iter()
+                        .copied()
+                        .chain(extra.iter().copied())
+                        .collect();
+                    panic!(
+                        concat!(
+                            "operator `",
+                            stringify!($op),
+                            "`: rhs dims {:?} are not present in lhs dims {:?}. ",
+                            "The smallest output both operands align to is ",
+                            "`dims![{}]`; annotate that on the free `",
+                            stringify!($method),
+                            "`, or align the rhs first and use `.",
+                            stringify!($method),
+                            "()`."
+                        ),
+                        extra,
+                        self.names,
+                        union.join(", "),
+                    );
+                }
 
                 let r = align_to_impl(rhs.inner, &rhs.names, &self.names);
 

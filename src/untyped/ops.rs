@@ -2,6 +2,7 @@ use burn::prelude::*;
 use std::collections::HashSet;
 
 use super::tensor::NamedTensor;
+use crate::DimMismatch;
 
 pub(crate) fn axis_of(names: &[String], name: &str) -> usize {
     names
@@ -352,38 +353,63 @@ pub fn permute<const D: usize>(
     NamedTensor::from_parts(to_array(to), inner)
 }
 
+/// The dims of `from` that `to` does not have, and the dims of `to` that `from`
+/// does not have.
+pub(crate) fn name_mismatch(from: &[String], to: &[String]) -> DimMismatch {
+    DimMismatch {
+        extra: from.iter().filter(|n| !to.contains(n)).cloned().collect(),
+        missing: to.iter().filter(|n| !from.contains(n)).cloned().collect(),
+        actual: from.to_vec(),
+        target: to.to_vec(),
+    }
+}
+
 /// Align `t` to the target dim list `target`, permuting axes and adding size-1
 /// dims for any target dim not present in `t`. Every dim of `t` must appear in
 /// `target`; `target` may contain extra dims, which become size-1.
 ///
-/// Panics if a dim of `t` is missing from `target`.
+/// Fails if a dim of `t` is missing from `target`.
+pub fn try_align_to<const D: usize, const D_OUT: usize>(
+    t: NamedTensor<D>,
+    target: [&str; D_OUT],
+) -> Result<NamedTensor<D_OUT>, DimMismatch> {
+    let from = t.names.to_vec();
+    let to: Vec<String> = target.iter().map(|s| s.to_string()).collect();
+    let mismatch = name_mismatch(&from, &to);
+    if !mismatch.extra.is_empty() {
+        return Err(mismatch);
+    }
+    let inner = align::<D, D_OUT>(t.inner, &from, &to);
+    Ok(NamedTensor::from_parts(to_array(to), inner))
+}
+
+/// [`try_align_to`], panicking if a dim of `t` is missing from `target`.
 pub fn align_to<const D: usize, const D_OUT: usize>(
     t: NamedTensor<D>,
     target: [&str; D_OUT],
 ) -> NamedTensor<D_OUT> {
-    let from = t.names.to_vec();
-    let to: Vec<String> = target.iter().map(|s| s.to_string()).collect();
-    for n in &from {
-        assert!(
-            to.contains(n),
-            "align_to: dim '{n}' is not in target {to:?}",
-        );
-    }
-    let inner = align::<D, D_OUT>(t.inner, &from, &to);
-    NamedTensor::from_parts(to_array(to), inner)
+    try_align_to(t, target).unwrap_or_else(|e| panic!("align_to: {e}"))
 }
 
 /// Align `t` to the dim list of `other`, permuting axes and adding size-1 dims
-/// for any of `other`'s dims not present in `t`. Equivalent to
-/// `align_to(t, &other.names)`. `other` is borrowed only for its names.
+/// for any of `other`'s dims not present in `t`. `other` is borrowed only for
+/// its names.
 ///
-/// Panics if a dim of `t` is missing from `other`.
+/// Fails if a dim of `t` is missing from `other`.
+pub fn try_align_as<const D: usize, const DR: usize>(
+    t: NamedTensor<D>,
+    other: &NamedTensor<DR>,
+) -> Result<NamedTensor<DR>, DimMismatch> {
+    let target: [&str; DR] = std::array::from_fn(|i| other.names[i].as_str());
+    try_align_to::<D, DR>(t, target)
+}
+
+/// [`try_align_as`], panicking if a dim of `t` is missing from `other`.
 pub fn align_as<const D: usize, const DR: usize>(
     t: NamedTensor<D>,
     other: &NamedTensor<DR>,
 ) -> NamedTensor<DR> {
-    let target: [&str; DR] = std::array::from_fn(|i| other.names[i].as_str());
-    align_to::<D, DR>(t, target)
+    try_align_as(t, other).unwrap_or_else(|e| panic!("align_as: {e}"))
 }
 
 /// Rename dim `old` to `new`.
