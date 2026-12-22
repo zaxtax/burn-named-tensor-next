@@ -113,6 +113,11 @@ impl<const N: usize> IntoContract for [&str; N] {
         self.iter().map(|s| s.to_string()).collect()
     }
 }
+impl IntoContract for Vec<String> {
+    fn into_contract(self) -> Vec<String> {
+        self
+    }
+}
 
 /// Tensor contraction over one or more named dims. Ranks may differ.
 pub fn matmul<C: IntoContract, const DL: usize, const DR: usize, const D_OUT: usize>(
@@ -220,7 +225,10 @@ pub fn dot(lhs: NamedTensor<1>, rhs: NamedTensor<1>) -> ScalarTensor {
         lhs.names[0], rhs.names[0]
     );
     assert_eq!(lhs.inner.dims(), rhs.inner.dims(), "dot: size mismatch");
-    NamedTensor::from_parts([], (lhs.inner * rhs.inner).sum().reshape::<0, _>([0usize; 0]))
+    NamedTensor::from_parts(
+        [],
+        (lhs.inner * rhs.inner).sum().reshape::<0, _>([0usize; 0]),
+    )
 }
 
 fn reduce_impl<C, const D: usize, const D_OUT: usize>(
@@ -274,11 +282,27 @@ macro_rules! def_reduce {
     };
 }
 
-def_reduce!(sum, sum_dim);
-def_reduce!(max, max_dim);
-def_reduce!(min, min_dim);
-def_reduce!(prod, prod_dim);
-def_reduce!(mean, mean_dim);
+def_reduce!(sum_dims, sum_dim);
+def_reduce!(max_dims, max_dim);
+def_reduce!(min_dims, min_dim);
+def_reduce!(prod_dims, prod_dim);
+def_reduce!(mean_dims, mean_dim);
+
+macro_rules! def_reduce_all {
+    ($name:ident, $dims_op:ident) => {
+        #[doc = concat!(stringify!($name), ": reduce over every dim, giving a rank-0 tensor.")]
+        pub fn $name<const D: usize>(t: NamedTensor<D>) -> NamedTensor<0> {
+            let dims = t.names.to_vec();
+            $dims_op::<Vec<String>, D, 0>(t, dims)
+        }
+    };
+}
+
+def_reduce_all!(sum, sum_dims);
+def_reduce_all!(max, max_dims);
+def_reduce_all!(min, min_dims);
+def_reduce_all!(prod, prod_dims);
+def_reduce_all!(mean, mean_dims);
 
 /// Argmax over `dim`. Returns a plain `Tensor<D_OUT, Int>` of indices.
 pub fn argmax<const D: usize, const D_OUT: usize>(

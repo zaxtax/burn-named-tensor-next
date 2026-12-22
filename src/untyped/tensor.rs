@@ -46,7 +46,7 @@ impl<const D: usize> NamedTensor<D> {
     }
 
     /// Mean-reduce over the given dims.
-    pub fn mean<C: super::ops::IntoContract, const D_OUT: usize>(
+    pub fn mean_dims<C: super::ops::IntoContract, const D_OUT: usize>(
         self,
         dims: C,
     ) -> NamedTensor<D_OUT> {
@@ -54,7 +54,7 @@ impl<const D: usize> NamedTensor<D> {
         assert_eq!(
             D_OUT + contract.len(),
             D,
-            "mean: D_OUT ({D_OUT}) must equal D ({D}) minus contracted dims ({})",
+            "mean_dims: D_OUT ({D_OUT}) must equal D ({D}) minus contracted dims ({})",
             contract.len()
         );
         let mut inner = self.inner;
@@ -81,6 +81,31 @@ impl<const D: usize> NamedTensor<D> {
         let flat: Tensor<1> = inner.reshape([prod]);
         let result: Tensor<D_OUT> = flat.reshape(out_shape);
         NamedTensor::from_parts(to_array(out_names), result)
+    }
+
+    /// Sum over every dim, giving a rank-0 tensor.
+    pub fn sum(self) -> NamedTensor<0> {
+        super::ops::sum(self)
+    }
+
+    /// Mean over every dim, giving a rank-0 tensor.
+    pub fn mean(self) -> NamedTensor<0> {
+        super::ops::mean(self)
+    }
+
+    /// Max over every dim, giving a rank-0 tensor.
+    pub fn max(self) -> NamedTensor<0> {
+        super::ops::max(self)
+    }
+
+    /// Min over every dim, giving a rank-0 tensor.
+    pub fn min(self) -> NamedTensor<0> {
+        super::ops::min(self)
+    }
+
+    /// Product over every dim, giving a rank-0 tensor.
+    pub fn prod(self) -> NamedTensor<0> {
+        super::ops::prod(self)
     }
 
     /// Returns a view restricted to the extents of a named slice spec built

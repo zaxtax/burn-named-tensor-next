@@ -90,13 +90,53 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     }
 
     /// Mean-reduce over named dims `Ks`.
-    pub fn mean<Ks, Out, Idx, const D_OUT: usize>(self) -> <Out as NamedOut<D_OUT>>::Out
+    pub fn mean_dims<Ks, Out, Idx, const D_OUT: usize>(self) -> <Out as NamedOut<D_OUT>>::Out
     where
         Ks: NameList,
         S: RemoveAll<Ks, Idx, Output = Out>,
         Out: NamedOut<D_OUT>,
     {
-        super::ops::mean::<Ks, Out, S, Idx, D, D_OUT>(self)
+        super::ops::mean_dims::<Ks, Out, S, Idx, D, D_OUT>(self)
+    }
+
+    /// Reduce over every dim, giving a [`ScalarTensor`].
+    pub fn sum<Idx>(self) -> ScalarTensor
+    where
+        S: RemoveAll<S, Idx, Output = DNil>,
+    {
+        super::ops::sum::<S, Idx, D>(self)
+    }
+
+    /// Reduce over every dim, giving a [`ScalarTensor`].
+    pub fn mean<Idx>(self) -> ScalarTensor
+    where
+        S: RemoveAll<S, Idx, Output = DNil>,
+    {
+        super::ops::mean::<S, Idx, D>(self)
+    }
+
+    /// Reduce over every dim, giving a [`ScalarTensor`].
+    pub fn max<Idx>(self) -> ScalarTensor
+    where
+        S: RemoveAll<S, Idx, Output = DNil>,
+    {
+        super::ops::max::<S, Idx, D>(self)
+    }
+
+    /// Reduce over every dim, giving a [`ScalarTensor`].
+    pub fn min<Idx>(self) -> ScalarTensor
+    where
+        S: RemoveAll<S, Idx, Output = DNil>,
+    {
+        super::ops::min::<S, Idx, D>(self)
+    }
+
+    /// Reduce over every dim, giving a [`ScalarTensor`].
+    pub fn prod<Idx>(self) -> ScalarTensor
+    where
+        S: RemoveAll<S, Idx, Output = DNil>,
+    {
+        super::ops::prod::<S, Idx, D>(self)
     }
 
     /// Drop to an untyped [`crate::untyped::NamedTensor`] for runtime-checked operations.

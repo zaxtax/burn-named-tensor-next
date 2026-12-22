@@ -314,7 +314,7 @@ fn sum_and_rename() {
         ["SeqLen", "Features"],
         Tensor::ones(Shape::new([4usize, 8]), &dev),
     );
-    let s: NamedTensor<1> = untyped::sum(t, "SeqLen");
+    let s: NamedTensor<1> = untyped::sum_dims(t, "SeqLen");
     assert_eq!(s.names(), &["Features".to_string()]);
     assert_eq!(s.shape().to_vec(), [8]);
     let h: NamedTensor<1> = untyped::rename(s, "Features", "Hidden");
@@ -330,6 +330,21 @@ fn add_operator_broadcast() {
     let out = mat + bias;
     assert_eq!(out.names(), &["M".to_string(), "N".to_string()]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
+}
+
+#[test]
+fn every_dim_at_once_gives_a_rank0_tensor() {
+    let dev = dev();
+    let t = NamedTensor::<2>::new(
+        ["M", "N"],
+        Tensor::from_data([[1.0f32, 2.0], [3.0, 4.0]], &dev),
+    );
+    assert_eq!(t.clone().sum().into_scalar::<f32>(), 10.0);
+    assert_eq!(t.clone().mean().into_scalar::<f32>(), 2.5);
+    assert_eq!(t.clone().max().into_scalar::<f32>(), 4.0);
+    assert_eq!(t.clone().min().into_scalar::<f32>(), 1.0);
+    assert_eq!(t.clone().prod().into_scalar::<f32>(), 24.0);
+    assert!(untyped::sum(t).names().is_empty());
 }
 
 // ── sub ──
@@ -521,7 +536,7 @@ fn mean_reduce() {
             &dev,
         ),
     );
-    let m: NamedTensor<1> = t.clone().mean(["SeqLen"]);
+    let m: NamedTensor<1> = t.clone().mean_dims(["SeqLen"]);
     assert_eq!(m.names(), &["Features".to_string()]);
     assert_eq!(m.shape().to_vec(), [4]);
     // mean over SeqLen: [(1+5)/2, (2+6)/2, (3+7)/2, (4+8)/2] = [3, 4, 5, 6]
@@ -529,7 +544,7 @@ fn mean_reduce() {
     assert!((val - 4.5).abs() < 1e-4, "expected 4.5, got {val}");
 
     // Contracting every dim gives a rank-0 tensor holding the same mean.
-    let all: NamedTensor<0> = t.mean(["SeqLen", "Features"]);
+    let all: NamedTensor<0> = t.mean();
     assert!(all.names().is_empty());
     assert_eq!(all.into_scalar::<f32>(), 4.5);
 }
@@ -547,7 +562,7 @@ fn mean_multi_dim() {
             &dev,
         ),
     );
-    let m: NamedTensor<1> = t.mean(["Batch", "SeqLen"]);
+    let m: NamedTensor<1> = t.mean_dims(["Batch", "SeqLen"]);
     assert_eq!(m.names(), &["Features".to_string()]);
     assert_eq!(m.shape().to_vec(), [4]);
     // mean over Batch and SeqLen for each feature
@@ -568,7 +583,7 @@ fn mean_multi_dim_partial() {
             &dev,
         ),
     );
-    let m: NamedTensor<1> = t.mean(["Batch", "SeqLen"]);
+    let m: NamedTensor<1> = t.mean_dims(["Batch", "SeqLen"]);
     assert_eq!(m.names(), &["Features".to_string()]);
     assert_eq!(m.shape().to_vec(), [4]);
     let val: f32 = m.inner.mean().into_scalar();

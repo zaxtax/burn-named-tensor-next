@@ -3,7 +3,7 @@
 use burn::tensor::{DType, Shape, Tensor, TensorData};
 use named_tensor::typed::{
     NamedTensor, ScalarTensor, add, align_as, align_to, concat, div, dot, matmul, mul, permute,
-    rename, stack, sub, sum,
+    rename, stack, sub, sum, sum_dims,
 };
 use named_tensor::{dim, dims, s};
 
@@ -229,8 +229,8 @@ fn matmul_to_scalar() {
         NamedTensor::new(Tensor::from_data([1.0f32, 2.0, 3.0], &dev));
     let rhs: NamedTensor<dims![K], 1> =
         NamedTensor::new(Tensor::from_data([4.0f32, 5.0, 6.0], &dev));
-    let s: f32 = matmul(lhs, rhs);
-    assert!((s - 32.0).abs() < 1e-4, "expected 32.0, got {s}");
+    let s: ScalarTensor = matmul(lhs, rhs);
+    assert_eq!(s.into_scalar::<f32>(), 32.0);
 }
 
 #[test]
@@ -240,8 +240,8 @@ fn dot_scalar() {
         NamedTensor::new(Tensor::from_data([1.0f32, 2.0, 3.0, 4.0], &dev));
     let v: NamedTensor<dims![Features], 1> =
         NamedTensor::new(Tensor::from_data([0.25f32, 0.5, 0.75, 1.0], &dev));
-    let s: f32 = dot(u, v);
-    assert!((s - 7.5).abs() < 1e-4, "expected 7.5, got {s}");
+    let s: ScalarTensor = dot(u, v);
+    assert_eq!(s.into_scalar::<f32>(), 7.5);
 }
 
 #[test]
@@ -340,7 +340,7 @@ fn sum_and_rename() {
     let dev = dev();
     let t: NamedTensor<dims![SeqLen, Features], 2> =
         NamedTensor::new(Tensor::ones(Shape::new([4usize, 8]), &dev));
-    let s: NamedTensor<dims![Features], 1> = sum::<dims![SeqLen], _, _, _, 2, 1>(t);
+    let s: NamedTensor<dims![Features], 1> = sum_dims::<dims![SeqLen], _, _, _, 2, 1>(t);
     assert_eq!(s.dim_names(), &["Features"]);
     assert_eq!(s.shape().to_vec(), [8]);
     let h: NamedTensor<dims![Hidden], 1> = rename::<Features, Hidden, _, _, _, 1>(s);
@@ -352,10 +352,10 @@ fn sum_to_scalar() {
     let dev = dev();
     let t: NamedTensor<dims![SeqLen, Features], 2> =
         NamedTensor::new(Tensor::ones(Shape::new([4usize, 8]), &dev));
-    let s: NamedTensor<dims![Features], 1> = sum::<dims![SeqLen], _, _, _, 2, 1>(t);
+    let s: NamedTensor<dims![Features], 1> = sum_dims::<dims![SeqLen], _, _, _, 2, 1>(t);
     let h: NamedTensor<dims![Hidden], 1> = rename::<Features, Hidden, _, _, _, 1>(s);
-    let total: f32 = sum::<dims![Hidden], _, _, _, 1, 0>(h);
-    assert!((total - 32.0).abs() < 1e-4, "expected 32.0, got {total}");
+    let total: ScalarTensor = sum(h);
+    assert_eq!(total.into_scalar::<f32>(), 32.0);
 }
 
 #[test]
@@ -365,7 +365,7 @@ fn mean_reduce() {
         TensorData::new(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], [2usize, 4]),
         &dev,
     ));
-    let m: NamedTensor<dims![Features], 1> = t.mean::<dims![SeqLen], _, _, 1>();
+    let m: NamedTensor<dims![Features], 1> = t.mean_dims::<dims![SeqLen], _, _, 1>();
     assert_eq!(m.dim_names(), &["Features"]);
     assert_eq!(m.shape().to_vec(), [4]);
     let val: f32 = m.inner.mean().into_scalar();
@@ -377,8 +377,8 @@ fn mean_to_scalar() {
     let dev = dev();
     let t: NamedTensor<dims![Features], 1> =
         NamedTensor::new(Tensor::from_data([2.0f32, 4.0, 6.0, 8.0], &dev));
-    let s: f32 = t.mean::<dims![Features], _, _, 0>();
-    assert!((s - 5.0).abs() < 1e-4, "expected 5.0, got {s}");
+    let s: ScalarTensor = t.mean();
+    assert_eq!(s.into_scalar::<f32>(), 5.0);
 }
 
 #[test]
@@ -388,8 +388,8 @@ fn mean_multi_dim() {
         TensorData::new(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], [2usize, 4]),
         &dev,
     ));
-    let s: f32 = t.mean::<dims![SeqLen, Features], _, _, 0>();
-    assert!((s - 4.5).abs() < 1e-4, "expected 4.5, got {s}");
+    let s: ScalarTensor = t.mean();
+    assert_eq!(s.into_scalar::<f32>(), 4.5);
 }
 
 #[test]
@@ -402,12 +402,28 @@ fn mean_multi_dim_partial() {
         ),
         &dev,
     ));
-    let m: NamedTensor<dims![Features], 1> = t.mean::<dims![Batch, SeqLen], _, _, 1>();
+    let m: NamedTensor<dims![Features], 1> = t.mean_dims::<dims![Batch, SeqLen], _, _, 1>();
     assert_eq!(m.dim_names(), &["Features"]);
     assert_eq!(m.shape().to_vec(), [4]);
     // mean over Batch and SeqLen for each of the 4 features
     let val: f32 = m.inner.mean().into_scalar();
     assert!((val - 12.5).abs() < 1e-4, "expected 12.5, got {val}");
+}
+
+#[test]
+fn every_dim_at_once_gives_a_scalar_tensor() {
+    let dev = dev();
+    let t: NamedTensor<dims![M, N], 2> =
+        NamedTensor::new(Tensor::from_data([[1.0f32, 2.0], [3.0, 4.0]], &dev));
+    assert_eq!(t.clone().sum().into_scalar::<f32>(), 10.0);
+    assert_eq!(t.clone().mean().into_scalar::<f32>(), 2.5);
+    assert_eq!(t.clone().max().into_scalar::<f32>(), 4.0);
+    assert_eq!(t.clone().min().into_scalar::<f32>(), 1.0);
+    assert_eq!(t.clone().prod().into_scalar::<f32>(), 24.0);
+    // The free functions need no annotation either.
+    let total: ScalarTensor = sum(t);
+    assert!(total.dim_names().is_empty());
+    assert_eq!(total.into_scalar::<f32>(), 10.0);
 }
 
 // ── sub ──

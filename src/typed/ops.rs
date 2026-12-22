@@ -1,18 +1,18 @@
 use burn::prelude::*;
 
 use super::dims::*;
-use super::tensor::NamedTensor;
+use super::tensor::{NamedTensor, ScalarTensor};
 
-/// `DNil` → `f32`, any non-empty dim list → `NamedTensor<Self, D>`.
+/// `DNil` → [`ScalarTensor`], any non-empty dim list → `NamedTensor<Self, D>`.
 pub trait NamedOut<const D: usize>: Sized {
     type Out;
     fn assemble(flat: Tensor<1>, shape: [usize; D]) -> Self::Out;
 }
 
 impl NamedOut<0> for DNil {
-    type Out = f32;
-    fn assemble(flat: Tensor<1>, _: [usize; 0]) -> f32 {
-        flat.into_scalar::<f32>()
+    type Out = NamedTensor<DNil, 0>;
+    fn assemble(flat: Tensor<1>, shape: [usize; 0]) -> Self::Out {
+        NamedTensor::new(flat.reshape(shape))
     }
 }
 
@@ -28,9 +28,9 @@ where
 
 pub type Named<S, const D: usize> = <S as NamedOut<D>>::Out;
 
-/// Inverse of [`NamedOut`]: given a concrete result type (`f32` or
-/// `NamedTensor<S, D>`), recovers the dimension list and knows how to
-/// assemble the value from a flat tensor.
+/// Inverse of [`NamedOut`]: given a concrete result type
+/// (`NamedTensor<S, D>`, including the rank-0 [`ScalarTensor`]), recovers the
+/// dimension list and knows how to assemble the value from a flat tensor.
 ///
 /// This lets generic functions use the *return-type annotation* to drive
 /// trait-solver inference: the solver resolves `Ret` first (it's the
@@ -39,13 +39,6 @@ pub type Named<S, const D: usize> = <S as NamedOut<D>>::Out;
 pub trait IntoNamedResult: Sized {
     type Dims: NameList + Rank;
     fn assemble(flat: Tensor<1>, raw_shape: &[usize], raw_names: &[&'static str]) -> Self;
-}
-
-impl IntoNamedResult for f32 {
-    type Dims = DNil;
-    fn assemble(flat: Tensor<1>, _raw_shape: &[usize], _raw_names: &[&'static str]) -> f32 {
-        flat.into_scalar::<f32>()
-    }
 }
 
 impl<S: NameList + Rank, const D: usize> IntoNamedResult for NamedTensor<S, D> {
@@ -89,7 +82,7 @@ def_binop!(div, "divide", /);
 /// Shared dims that **are** in the output become batch dims; shared dims
 /// that are **not** in the output are contracted. The return type drives
 /// inference; annotate as `NamedTensor<dims![…], D>` for a partial
-/// contraction or `f32` for a full one.
+/// contraction or `ScalarTensor` for a full one.
 ///
 /// ```text
 /// lhs: dims![Batch, M, K]
@@ -218,8 +211,8 @@ where
 /// AND the output, the compiler reports ambiguity, since a contracted dim shouldn't
 /// survive. If a dim is in neither, it reports an unsatisfied bound.
 ///
-/// The return type drives inference: annotate as `f32` for a full contraction
-/// (all dims shared) or as `NamedTensor<dims![…], D>` for a partial one.
+/// The return type drives inference: annotate as [`ScalarTensor`] for a full
+/// contraction (all dims shared) or as `NamedTensor<dims![…], D>` for a partial one.
 ///
 /// ```text
 /// lhs: dims![Batch, Features]
@@ -342,11 +335,29 @@ macro_rules! def_reduce {
     };
 }
 
-def_reduce!(sum, sum_dim);
-def_reduce!(max, max_dim);
-def_reduce!(min, min_dim);
-def_reduce!(prod, prod_dim);
-def_reduce!(mean, mean_dim);
+def_reduce!(sum_dims, sum_dim);
+def_reduce!(max_dims, max_dim);
+def_reduce!(min_dims, min_dim);
+def_reduce!(prod_dims, prod_dim);
+def_reduce!(mean_dims, mean_dim);
+
+macro_rules! def_reduce_all {
+    ($name:ident, $dims_op:ident) => {
+        #[doc = "Reduce over every dim, giving a [`ScalarTensor`]."]
+        pub fn $name<S, Idx, const D: usize>(t: NamedTensor<S, D>) -> ScalarTensor
+        where
+            S: NameList + Rank + RemoveAll<S, Idx, Output = DNil>,
+        {
+            $dims_op::<S, _, _, _, D, 0>(t)
+        }
+    };
+}
+
+def_reduce_all!(sum, sum_dims);
+def_reduce_all!(max, max_dims);
+def_reduce_all!(min, min_dims);
+def_reduce_all!(prod, prod_dims);
+def_reduce_all!(mean, mean_dims);
 
 /// Argmax over named dim `C`. Returns a plain `Tensor<D_OUT, Int>` of indices.
 pub fn argmax<C, S, Idx, const D: usize, const D_OUT: usize>(
@@ -473,8 +484,8 @@ where
 /// type parameters are inferred from the input and return type.
 ///
 /// ```ignore
-/// let x: NamedTensor<dims![C], 1> = reduce!(sum, t, [H, W]);
-/// let x: NamedTensor<dims![B, C], 2> = reduce!(max, t, [H]);
+/// let x: NamedTensor<dims![C], 1> = reduce!(sum_dims, t, [H, W]);
+/// let x: NamedTensor<dims![B, C], 2> = reduce!(max_dims, t, [H]);
 /// ```
 #[macro_export]
 macro_rules! reduce {
