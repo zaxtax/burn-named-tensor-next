@@ -1,5 +1,5 @@
 use burn::tensor::{Shape, Tensor};
-use named_tensor::{NamedTensor, matmul, s};
+use named_tensor::{NamedTensor, ScalarTensor, matmul, s, sum_dims};
 
 
 fn main() {
@@ -23,6 +23,13 @@ fn main() {
     let head = out.clone().slice_by("SeqLen", 0..4);
     let first: NamedTensor<2> = out.clone().isel_by("Batch", 0);
 
+    // Reduce over named dims: strings in, surviving rank in the annotation
+    let summed: NamedTensor<2> = sum_dims(out.clone(), "SeqLen");
+
+    // Reduce over every dim: no arguments, rank-0 result
+    let total: ScalarTensor = out.clone().sum();
+    let n: f32 = total.into_scalar(); // one device read; the element type is chosen here
+
     // Write to named regions; slice_assign aligns `values` axes by dim name
     let masked = out.slice_fill(s!["SeqLen" => 5..10], 0.0);
     let patched = masked.slice_assign(s!["SeqLen" => 5..10], recent.clone());
@@ -31,4 +38,6 @@ fn main() {
     println!("dims: {:?}, shape: {:?}", head.names(), head.shape());
     println!("dims: {:?}, shape: {:?}", first.names(), first.shape());
     println!("dims: {:?}, shape: {:?}", patched.names(), patched.shape());
+    println!("dims: {:?}, shape: {:?}", summed.names(), summed.shape());
+    println!("scalar: {n}");
 }

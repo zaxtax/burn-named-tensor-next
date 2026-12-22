@@ -1,5 +1,5 @@
 use burn::tensor::{Shape, Tensor};
-use named_tensor::typed::{NamedTensor, matmul};
+use named_tensor::typed::{NamedTensor, ScalarTensor, matmul, sum_dims};
 use named_tensor::{dim, dims, s};
 
 dim!(Batch, SeqLen, Hidden, Vocab);
@@ -30,6 +30,14 @@ fn main() {
     let head = out.clone().slice_by(SeqLen, 0..4);
     let first: NamedTensor<dims![SeqLen, Vocab], 2> = out.clone().isel_by(Batch, 0);
 
+    // Reduce over named dims: the summed dims leave the type, the rest stays
+    let summed: NamedTensor<dims![Batch, Vocab], 2> =
+        sum_dims::<dims![SeqLen], _, _, _, _, _>(out.clone());
+
+    // Reduce over every dim: nothing to name, so no turbofish, and the result is rank 0
+    let total: ScalarTensor = out.clone().sum();
+    let n: f32 = total.into_scalar(); // one device read; the element type is chosen here
+
     // Write to named regions: fill with a scalar, or assign another tensor
     let masked = out.slice_fill(s![SeqLen => 5..10], 0.0);
     let patched = masked.slice_assign(s![SeqLen => 5..10], recent.clone());
@@ -46,4 +54,10 @@ fn main() {
         patched.dim_names(),
         patched.shape()
     );
+    println!(
+        "dims: {:?}, shape: {:?}",
+        summed.dim_names(),
+        summed.shape()
+    );
+    println!("scalar: {n}");
 }

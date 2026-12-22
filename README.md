@@ -26,7 +26,7 @@ Dimension names are zero-sized marker types. The compiler rejects mismatched dim
 
 ```rust
 use burn::tensor::{Shape, Tensor};
-use named_tensor::typed::{matmul, NamedTensor};
+use named_tensor::typed::{matmul, sum_dims, NamedTensor, ScalarTensor};
 use named_tensor::{dim, dims, s};
 
 dim!(Batch, SeqLen, Hidden, Vocab);
@@ -56,6 +56,14 @@ let head = out.clone().slice_by(SeqLen, 0..4);                // single-dim shor
 let first: NamedTensor<dims![SeqLen, Vocab], 2> =
     out.clone().slice_by(Batch, 0..1).squeeze_dim(Batch);     // Batch gone from the type
 
+// Reduce over named dims: the summed dims leave the type, the rest stays
+let summed: NamedTensor<dims![Batch, Vocab], 2> =
+    sum_dims::<dims![SeqLen], _, _, _, _, _>(out.clone());
+
+// Reduce over every dim: nothing to name, so no turbofish, and the result is rank 0
+let total: ScalarTensor = out.clone().sum();
+let n: f32 = total.into_scalar(); // one device read; the element type is chosen here
+
 // Write to named regions: fill with a scalar, or assign another tensor
 let masked = out.slice_fill(s![SeqLen => 5..10], 0.0);
 let patched = masked.slice_assign(s![SeqLen => 5..10], recent);
@@ -67,7 +75,7 @@ The same operations with `&str` dim names, checked at runtime. Useful when dim n
 
 ```rust
 use burn::tensor::{Shape, Tensor};
-use named_tensor::{matmul, s, NamedTensor};
+use named_tensor::{matmul, s, sum_dims, NamedTensor, ScalarTensor};
 
 let dev = Default::default();
 
@@ -92,6 +100,13 @@ let recent = out.clone().slice(s!["SeqLen" => 5..10]);
 let head = out.clone().slice_by("SeqLen", 0..4);
 let first: NamedTensor<2> = out.clone().slice_by("Batch", 0..1).squeeze();
 
+// Reduce over named dims: strings in, surviving rank in the annotation
+let summed: NamedTensor<2> = sum_dims(out.clone(), "SeqLen");
+
+// Reduce over every dim: no arguments, rank-0 result
+let total: ScalarTensor = out.clone().sum();
+let n: f32 = total.into_scalar(); // one device read; the element type is chosen here
+
 // Write to named regions; slice_assign aligns `values` axes by dim name
 let masked = out.slice_fill(s!["SeqLen" => 5..10], 0.0);
 let patched = masked.slice_assign(s!["SeqLen" => 5..10], recent);
@@ -100,17 +115,20 @@ let patched = masked.slice_assign(s!["SeqLen" => 5..10], recent);
 ### Typed vs. untyped
 
 The two APIs share the same high-level operations, but they are **not**
-interchangeable. Because the untyped module has no type-level dimension
-information, it cannot infer which dims to contract or reduce, so those must
-be supplied explicitly at runtime.
+interchangeable. The untyped module has no type-level dimension information, so
+nothing is checked at compile time and the surviving rank is always stated in
+the annotation. Where the names do not determine the operation (`matmul`,
+reductions), the dims must also be supplied explicitly at runtime; `dot`
+derives its contraction set from the shared names, exactly as the typed side
+does.
 
 | Capability | Typed (`named_tensor::typed`) | Untyped (`named_tensor`) |
 |---|---|---|
 | **Struct** | `NamedTensor<S, D>`: dim list `S` is in the type | `NamedTensor<D>`: dims stored as strings at runtime |
 | **Import** | `use named_tensor::typed::*;` | Re-exported at crate root (`use named_tensor::*;`) |
 | **`matmul`** | Contracted dims inferred from the return-type annotation | Contracted dim(s) passed explicitly: `matmul(x, w, "Hidden")` |
-| **`dot`** | Arbitrary-rank contraction; return type selects `ScalarTensor` or `NamedTensor` | Rank-1 only; returns a `ScalarTensor`, read with `.into_scalar::<f32>()` |
-| **`sum_dims`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `sum_dims::<dims![SeqLen], _, _, _, 2, 1>(t)` | Explicit string: `sum_dims(t, "SeqLen")` |
+| **`dot`** | Contracts every shared dim name; return type selects `ScalarTensor` or `NamedTensor` | Same rule; surviving rank stated in the annotation: `let s: ScalarTensor = dot(u, v)`, `let o: NamedTensor<2> = dot(a, b)` |
+| **`sum_dims`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `sum_dims::<dims![SeqLen], _, _, _, _, _>(t)` | Explicit string: `sum_dims(t, "SeqLen")` |
 | **`mean_dims`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `t.mean_dims::<dims![SeqLen], _, _, 1>()` | Explicit argument to the method: `t.mean_dims(["SeqLen"])` |
 | **`sum`, `mean`, `max`, `min`, `prod`** | Every dim at once, nothing to annotate: `sum(t)` / `t.sum()` gives a `ScalarTensor` | Every dim at once: `sum(t)` / `t.sum()` gives `NamedTensor<0>` |
 | **`squeeze`** | Dims to drop named explicitly: `t.squeeze::<dims![Batch], _, _, 2>()`, or one at a time with `t.squeeze_dim(Batch)` | Drops all size-1 dims: `t.squeeze::<2>()`, or one by name: `t.squeeze_dim("Batch")` |
@@ -304,7 +322,7 @@ let t: NamedTensor<dims![M, N], 2> = ...;
 
 // ERROR: cannot remove dim `K`, it is not present in the dimension list
 // (the `Ks` argument is a dim list, not a single dim)
-let s = sum_dims::<dims![K], _, _, _, 2, 1>(t);
+let s = sum_dims::<dims![K], _, _, _, _, _>(t);
 ```
 
 ### Slicing by a dim the tensor doesn't have
