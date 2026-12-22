@@ -12,27 +12,18 @@ pub struct NamedTensor<S, const D: usize> {
     _s: PhantomData<fn() -> S>,
 }
 
-// ── Checked element-wise ops (inherent, compile-time checked) ──
-//
-// These shadow `std::ops::Add::add` and friends, so `x.add(y)` is the checked
-// path and `x + y` is the operator path below.
-//
-// The subset witness `Idx` is a *method* generic, which the solver infers at
-// the call site from `Rhs: Subset<S, Idx>`. It cannot live on the operator
-// impls: a generic parameter that appears only in the where clause of an impl
-// is rejected as unconstrained (E0207), which is why `+` can only validate at
-// runtime.
+// Inherent and compile-time checked; these shadow `std::ops::Add::add`, so
+// `x.add(y)` is the checked path and `x + y` is the operator path below. The
+// subset witness `Idx` has to be a method generic: as an impl parameter it
+// would be unconstrained (E0207), which is why `+` validates at runtime.
 macro_rules! def_checked_binop {
     ($name:ident, $verb:expr, $op:tt) => {
         #[doc = concat!("Element-wise ", $verb, " with `self`'s dim list as the output.")]
         ///
         /// Every dim of `rhs` must also appear in `self`, checked at compile
-        /// time; extra dims in `rhs` are a type error rather than a silent
-        /// shape mismatch. Output order follows `self`, and `rhs` is permuted
-        /// and padded with size-1 dims to match.
-        ///
-        /// For union broadcasting (an output holding dims from both sides), use
-        /// the free function of the same name with an annotated output type.
+        /// time; extra dims in `rhs` are a type error. Output order follows
+        /// `self`, and `rhs` is permuted and padded to match. For an output
+        /// holding dims from both sides, use the free function of the same name.
         // Shadowing `Add::add` is deliberate: this is the checked variant.
         #[allow(clippy::should_implement_trait)]
         pub fn $name<Rhs, Idx, const DR: usize>(self, rhs: NamedTensor<Rhs, DR>) -> Self
@@ -303,8 +294,6 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         super::ops::align_as::<S, SR, Idx, D, DR>(self, other)
     }
 
-    // ── Unary ops ──
-
     /// Element-wise rectified linear unit: `max(0, x)`.
     pub fn relu(self) -> Self {
         NamedTensor::new(activation::relu(self.inner))
@@ -516,8 +505,6 @@ where
     }
 }
 
-// ── Rank 0 ──
-
 /// A scalar-*shaped* tensor: one element, no dims. Not a number, since the element
 /// type stays runtime. Get one by squeezing or reducing every dim, then read it.
 pub type ScalarTensor = NamedTensor<DNil, 0>;
@@ -534,19 +521,10 @@ impl ScalarTensor {
     }
 }
 
-// Operators use lhs as the output type: every rhs dim must already be present
-// in lhs, and rhs is aligned into the lhs dim list by name. That relation
-// cannot be stated at the type level here (the subset witness would be an
-// unconstrained impl parameter, E0207), so it is validated at runtime with two
-// checks that both panic with the offending dim names:
-//
-//   1. a rhs-only dim would be silently dropped by the alignment, so it is
-//      rejected up front;
-//   2. a size mismatch is reported by name (dim `B`: lhs 2, rhs 3) instead of
-//      burn's positional `dimension '0'`, since names are the whole point here.
-//
-// For true union broadcasting (where the output has dims from both sides), use
-// the free functions `add`, `sub`, `mul`, `div` with an explicit output type.
+// Operators use lhs as the output type, so a rhs-only dim is rejected rather
+// than silently dropped, and a size clash is reported by dim name instead of by
+// axis position. Both checks are runtime: the subset witness cannot be an impl
+// parameter (E0207). For union broadcasting use the free `add`/`sub`/`mul`/`div`.
 macro_rules! impl_op {
     ($trait:ident, $method:ident, $op:tt) => {
         impl<SL, SR, const DL: usize, const DR: usize> $trait<NamedTensor<SR, DR>>
@@ -592,8 +570,7 @@ macro_rules! impl_op {
 
                 let r = align_to_impl(rhs.inner, &rhs.names, &self.names);
 
-                // burn would catch this too, but it reports the axis position;
-                // report the dim name and both sizes instead.
+                // burn reports the axis position; report the dim name instead.
                 let lhs_shape = self.inner.shape();
                 let rhs_shape = r.shape();
                 for axis in 0..DL {

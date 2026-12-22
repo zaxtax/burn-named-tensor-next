@@ -269,8 +269,6 @@ impl<const D: usize> NamedTensor<D> {
             .unwrap_or_else(|e| panic!("to_named: {e}"))
     }
 
-    // ── Unary ops ──
-
     /// Element-wise rectified linear unit: `max(0, x)`.
     pub fn relu(self) -> Self {
         Self::from_parts(self.names, activation::relu(self.inner))
@@ -431,6 +429,7 @@ impl<const D: usize> std::fmt::Debug for NamedTensor<D> {
             .finish()
     }
 }
+
 impl<const D: usize> std::fmt::Display for NamedTensor<D> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if D == 0 {
@@ -441,8 +440,6 @@ impl<const D: usize> std::fmt::Display for NamedTensor<D> {
         write!(f, "{:?} {}", self.names, self.inner)
     }
 }
-
-// ── Rank 0 ──
 
 /// A scalar-*shaped* tensor: one element, no dims. Not a number, since the element
 /// type stays runtime. Get one by squeezing or reducing every dim, then read it.
@@ -455,9 +452,8 @@ impl NamedTensor<0> {
     }
 }
 
-// Operators use lhs as the output type: all rhs dims must be present in lhs.
-// For true union broadcasting (where the output has dims from both sides),
-// use the free functions `add`, `sub`, `mul`, `div` with an explicit output type.
+// Operators use lhs as the output type, so a rhs-only dim is rejected rather
+// than silently dropped. For union broadcasting use the free `add`/`sub`/`mul`/`div`.
 macro_rules! impl_op {
     ($trait:ident, $method:ident, $op:tt) => {
         impl<const DL: usize, const DR: usize> $trait<NamedTensor<DR>>

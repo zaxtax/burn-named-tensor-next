@@ -9,7 +9,6 @@ use named_tensor::{dim, dims, s};
 
 dim!(Batch, M, K, K2, N, Features, SeqLen, Hidden, Classes, Layer, H);
 
-
 fn dev() -> burn::prelude::Device {
     Default::default()
 }
@@ -437,8 +436,6 @@ fn every_dim_at_once_gives_a_scalar_tensor() {
     assert_eq!(total.into_scalar::<f32>(), 10.0);
 }
 
-// ── sub ──
-
 #[test]
 fn sub_same_shape() {
     let dev = dev();
@@ -476,8 +473,6 @@ fn sub_broadcast() {
     assert_eq!(out.dim_names(), &["M", "N"]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
 }
-
-// ── mul ──
 
 #[test]
 fn mul_same_shape() {
@@ -518,8 +513,6 @@ fn mul_broadcast() {
     assert!((mean - 8.0).abs() < 1e-4, "expected mean 8.0, got {mean}");
 }
 
-// ── div ──
-
 #[test]
 fn div_same_shape() {
     let dev = dev();
@@ -558,8 +551,6 @@ fn div_broadcast() {
     let mean: f32 = out.inner.mean().into_scalar();
     assert!((mean - 5.0).abs() < 1e-4, "expected mean 5.0, got {mean}");
 }
-
-// ── operator cross-rank broadcast ──
 
 #[test]
 fn add_operator_broadcast() {
@@ -610,8 +601,6 @@ fn div_operator_broadcast() {
     let mean: f32 = out.inner.mean().into_scalar();
     assert!((mean - 5.0).abs() < 1e-4, "expected mean 5.0, got {mean}");
 }
-
-// ── untyped roundtrip ──
 
 #[test]
 fn untyped_roundtrip() {
@@ -913,8 +902,6 @@ fn squeeze_every_dim_panics_on_non_unit_dim() {
     let _: ScalarTensor = t.squeeze::<dims![M, N], _, _, 0>();
 }
 
-// ── align_to / align_as ──
-
 #[test]
 fn align_to_adds_size1_dims() {
     let dev = dev();
@@ -1107,8 +1094,6 @@ fn cumsum_prefix_sum() {
     );
 }
 
-// ── Compile-time-checked element-wise methods ──
-//
 // `t.add(rhs)` / `.sub()` / `.mul()` / `.div()` require `rhs`'s dims to be a
 // subset of `t`'s dims, proven at compile time by the `Subset` witness. Passing
 // a rhs-only dim (`a.add(b)` with `dims![B, S]` and `dims![S, H]`) is a type

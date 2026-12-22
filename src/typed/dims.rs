@@ -206,8 +206,6 @@ where
     type Output = DCons<H, <T as ReplaceFirst<Old, New, I>>::Output>;
 }
 
-// ── Helpers ──
-
 pub(crate) fn find_axis(list: &[&'static str], name: &'static str) -> usize {
     list.iter()
         .position(|&n| n == name)

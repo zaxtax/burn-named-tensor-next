@@ -3,7 +3,6 @@ use named_tensor::{self as untyped, NamedTensor, dim, dims};
 
 dim!(M, N, K);
 
-
 fn dev() -> burn::prelude::Device {
     Default::default()
 }
@@ -369,8 +368,6 @@ fn every_dim_at_once_gives_a_rank0_tensor() {
     assert!(untyped::sum(t).names().is_empty());
 }
 
-// ── sub ──
-
 #[test]
 fn sub_same_shape() {
     let dev = dev();
@@ -431,8 +428,6 @@ fn sub_operator_broadcast() {
     assert_eq!(out.names(), &["M".to_string(), "N".to_string()]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
 }
-
-// ── mul ──
 
 #[test]
 fn mul_same_shape() {
@@ -497,8 +492,6 @@ fn mul_operator_broadcast() {
     let mean: f32 = out.inner.mean().into_scalar();
     assert!((mean - 8.0).abs() < 1e-4, "expected mean 8.0, got {mean}");
 }
-
-// ── div ──
 
 #[test]
 fn div_same_shape() {
@@ -894,8 +887,6 @@ fn squeeze_every_dim_gives_a_rank0_tensor() {
     // Rank-0 formatting underflows in burn, so this covers our Display guard.
     assert!(format!("{out}").contains("2.5"));
 }
-
-// ── align_to / align_as ──
 
 #[test]
 fn align_to_adds_size1_dims() {
