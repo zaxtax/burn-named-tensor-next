@@ -158,6 +158,11 @@ where
         let r_size = rhs.inner.shape().to_vec()[find_axis(&rhs_names, k)];
         assert_eq!(l_size, r_size, "matmul: contracted dim '{k}' size mismatch");
     }
+    for &d in &batch {
+        let l_size = lhs.inner.shape().to_vec()[find_axis(&lhs_names, d)];
+        let r_size = rhs.inner.shape().to_vec()[find_axis(&rhs_names, d)];
+        assert_eq!(l_size, r_size, "matmul: batch dim '{d}' size mismatch");
+    }
 
     // lhs → [batch..., m..., contracted...]
     let lhs_target: Vec<&'static str> =
@@ -204,6 +209,12 @@ where
 ///
 /// Each side may carry dims the other does not. Shared dims are contracted
 /// (summed out); exclusive dims from both sides are kept in the output.
+///
+/// The contraction set is never written down: it is derived from the names the
+/// operands share. This is xarray's `xr.dot(a, b)` with `dim` left unspecified
+/// ("all the common dimensions are summed over") and Rush's `namedtensor`
+/// `contract`, except that the surviving dims and their order come from the
+/// return type rather than from argument order.
 ///
 /// At compile time, [`Exclusive`] checks that every dim in each input is either
 /// **shared** (present in the other input, contracted away) or **exclusive**

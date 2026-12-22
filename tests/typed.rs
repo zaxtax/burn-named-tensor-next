@@ -159,6 +159,17 @@ fn matmul_3d_batched() {
 }
 
 #[test]
+#[should_panic(expected = "matmul: batch dim 'Batch' size mismatch")]
+fn matmul_batch_size_mismatch() {
+    let dev = dev();
+    let lhs: NamedTensor<dims![Batch, M, K], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 3, 4]), &dev));
+    let rhs: NamedTensor<dims![Batch, K, N], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([5usize, 4, 6]), &dev));
+    let _: NamedTensor<dims![Batch, M, N], 3> = matmul(lhs, rhs);
+}
+
+#[test]
 fn matmul_3d_k_middle() {
     let dev = dev();
     let lhs: NamedTensor<dims![M, K, Batch], 3> = NamedTensor::new(Tensor::from_data(

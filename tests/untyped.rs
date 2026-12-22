@@ -278,11 +278,31 @@ fn dot_product() {
     // The element type is preserved; the read site picks it.
     let a: Tensor<1> = Tensor::from_data([1.0f32, 2.0], &dev);
     let b: Tensor<1> = Tensor::from_data([3.0f32, 4.0], &dev);
-    let d = untyped::dot(
+    let d: untyped::ScalarTensor = untyped::dot(
         NamedTensor::<1>::new(["Features"], a.cast(DType::F64)),
         NamedTensor::<1>::new(["Features"], b.cast(DType::F64)),
     );
     assert_eq!(d.into_scalar::<f64>(), 11.0);
+
+    // Contracting only the shared names leaves the rest, in lhs then rhs order.
+    let m = NamedTensor::<2>::new(
+        ["M", "K"],
+        Tensor::from_data([[1.0f32, 2.0], [3.0, 4.0]], &dev),
+    );
+    let n = NamedTensor::<2>::new(
+        ["K", "N"],
+        Tensor::from_data([[5.0f32, 6.0], [7.0, 8.0]], &dev),
+    );
+    let prod: NamedTensor<2> = untyped::dot(m, n);
+    assert_eq!(prod.names(), &["M".to_string(), "N".to_string()]);
+    assert_eq!(prod.shape().to_vec(), [2, 2]);
+    let expected = NamedTensor::<2>::new(
+        ["M", "N"],
+        Tensor::from_data([[19.0f32, 22.0], [43.0, 50.0]], &dev),
+    );
+    prod.inner
+        .into_data()
+        .assert_eq(&expected.inner.into_data(), true);
 }
 
 #[test]

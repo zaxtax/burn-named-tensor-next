@@ -1,7 +1,7 @@
 use burn::prelude::*;
 use std::collections::HashSet;
 
-use super::tensor::{NamedTensor, ScalarTensor};
+use super::tensor::NamedTensor;
 
 pub(crate) fn axis_of(names: &[String], name: &str) -> usize {
     names
@@ -120,12 +120,21 @@ impl IntoContract for Vec<String> {
 }
 
 /// Tensor contraction over one or more named dims. Ranks may differ.
+/// See [`dot`] for the variant that derives the contracted dims from the names.
 pub fn matmul<C: IntoContract, const DL: usize, const DR: usize, const D_OUT: usize>(
     lhs: NamedTensor<DL>,
     rhs: NamedTensor<DR>,
     contract: C,
 ) -> NamedTensor<D_OUT> {
-    let ks = contract.into_contract();
+    contract_impl(lhs, rhs, contract.into_contract(), "matmul")
+}
+
+fn contract_impl<const DL: usize, const DR: usize, const D_OUT: usize>(
+    lhs: NamedTensor<DL>,
+    rhs: NamedTensor<DR>,
+    ks: Vec<String>,
+    op: &'static str,
+) -> NamedTensor<D_OUT> {
     let ln: Vec<String> = lhs.names.to_vec();
     let rn: Vec<String> = rhs.names.to_vec();
 
@@ -135,7 +144,7 @@ pub fn matmul<C: IntoContract, const DL: usize, const DR: usize, const D_OUT: us
         assert_eq!(
             lhs.inner.shape().to_vec()[kl],
             rhs.inner.shape().to_vec()[kr],
-            "matmul: K='{k}' size mismatch",
+            "{op}: K='{k}' size mismatch",
         );
     }
 
@@ -199,8 +208,7 @@ pub fn matmul<C: IntoContract, const DL: usize, const DR: usize, const D_OUT: us
     assert_eq!(
         out_names.len(),
         D_OUT,
-        "matmul: output has {} dims, expected D_OUT={D_OUT}",
-        out_names.len()
+        "{op}: surviving dims {out_names:?} do not fit D_OUT={D_OUT}",
     );
     let out_shape: [usize; D_OUT] = std::array::from_fn(|i| {
         if i < batch.len() {
@@ -216,19 +224,32 @@ pub fn matmul<C: IntoContract, const DL: usize, const DR: usize, const D_OUT: us
     NamedTensor::from_parts(to_array(out_names), result)
 }
 
-/// Dot product of two rank-1 tensors sharing the same dim name, as a
-/// [`ScalarTensor`]: read it with `into_scalar::<E>()` to choose the element type.
-pub fn dot(lhs: NamedTensor<1>, rhs: NamedTensor<1>) -> ScalarTensor {
-    assert_eq!(
-        lhs.names[0], rhs.names[0],
-        "dot: dim name mismatch: '{}' vs '{}'",
-        lhs.names[0], rhs.names[0]
-    );
-    assert_eq!(lhs.inner.dims(), rhs.inner.dims(), "dot: size mismatch");
-    NamedTensor::from_parts(
-        [],
-        (lhs.inner * rhs.inner).sum().reshape::<0, _>([0usize; 0]),
-    )
+/// Contraction over whichever dim names both operands share, keeping the rest.
+///
+/// The contraction set is derived from the names rather than written down, so
+/// `dot` is [`matmul`] with the contract list equal to the shared dims. Surviving
+/// dims keep lhs order first, then rhs-only dims in rhs order.
+///
+/// The return type states the surviving rank: `NamedTensor<0>` (also spelled
+/// [`ScalarTensor`](crate::untyped::ScalarTensor)) when every dim is shared, so
+/// read it with `into_scalar::<E>()`; `NamedTensor<2>` for a matrix product; and
+/// so on.
+///
+/// ```ignore
+/// let s: ScalarTensor = dot(u, v);      // [I] × [I]
+/// let o: NamedTensor<2> = dot(a, b);    // [M, K] × [K, N]
+/// ```
+pub fn dot<const DL: usize, const DR: usize, const D_OUT: usize>(
+    lhs: NamedTensor<DL>,
+    rhs: NamedTensor<DR>,
+) -> NamedTensor<D_OUT> {
+    let ks: Vec<String> = lhs
+        .names()
+        .iter()
+        .filter(|n| rhs.names().contains(n))
+        .cloned()
+        .collect();
+    contract_impl(lhs, rhs, ks, "dot")
 }
 
 fn reduce_impl<C, const D: usize, const D_OUT: usize>(
