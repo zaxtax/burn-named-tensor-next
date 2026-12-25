@@ -254,12 +254,13 @@ it and the two engines converge.
 
 ```sh
 cargo run --release --example minilm_encoder --features gpu           # Vulkan
-CUDA_PATH=… cargo run --release --example minilm_encoder --features burn/cuda
+CUDA_PATH=… cargo run --release --example minilm_encoder --features cuda
 ```
 
-`--features burn/cuda` is a feature of the dependency, so neither line is a code
-change. The Vulkan build is self-contained. The CUDA build needed two fixes here,
-and neither is an LLVM upgrade:
+Both are crate features that only forward to burn's own (`gpu = ["burn/wgpu"]`,
+`cuda = ["burn/cuda"]`), so neither line is a code change. The Vulkan build is
+self-contained. The CUDA build needed two fixes here, and neither is an LLVM
+upgrade:
 
 * `pliron-llvm 0.19` imports `LLVM_InitializeAll*` unconditionally, while
   `llvm-sys 231.0.6` started gating those declarations behind
@@ -267,10 +268,11 @@ and neither is an LLVM upgrade:
   `llvm-sys` to `231.0.0` (what `Cargo.lock` carries) resolves it: in that
   release the feature is a no-op and the wrappers are always compiled. This is a
   version skew between two crates, so `cargo update -p llvm-sys` will undo it.
-* The kernels call `erf` and `exp`, so cubecl needs `libdevice.10.bc` from a CUDA
-  toolkit's `nvvm/libdevice/`. There is no system CUDA install here, so
-  `CUDA_PATH` points at the copy that ships with `cuda-nvvm-tools`; without it the
-  first kernel fails with "libdevice.10.bc was not found".
+* The kernels call `erf` and `exp`, so cubecl needs
+  `nvvm/libdevice/libdevice.10.bc` and there is no system CUDA install here, so
+  `CUDA_PATH` points at a directory holding it. The copy inside torch's `triton`
+  works; without it the first kernel that is not already in cubecl's cache fails
+  with "libdevice.10.bc was not found".
 
 Neither fix is about the machine's LLVM, because the CUDA path uses none. cubecl
 hands `llvm-sys` the `no-llvm-linking` feature, and with that set its build script

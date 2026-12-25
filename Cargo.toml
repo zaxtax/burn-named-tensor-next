@@ -8,10 +8,12 @@ name    = "named_tensor"
 path    = "src/lib.rs"
 
 [features]
-# Nothing in the crate names a backend: burn 0.22 tensors are backend-erased and
-# `Device` is a dispatch enum, so this is the whole change needed to run the
-# example on a GPU.
+# Nothing in the crate names a backend in code: burn 0.22 tensors are
+# backend-erased and `Device` is a dispatch enum, so these two lines are the
+# whole change needed to run the example on a GPU. `cuda` only forwards to
+# burn's own feature, which is otherwise reachable as `--features burn/cuda`.
 gpu = ["burn/wgpu"]
+cuda = ["burn/cuda"]
 
 [dev-dependencies]
 # The example reads HuggingFace safetensors; burn already pulls this in.
