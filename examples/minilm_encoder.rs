@@ -526,7 +526,10 @@ fn strip_accent(ch: char) -> char {
 fn main() {
     let cfg = Config::MINILM;
     let device = Device::default();
-    let dir = model_dir();
+    // The checkpoint lives here unless `MINILM_DIR` says otherwise.
+    let dir = std::env::var_os("MINILM_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("models/all-MiniLM-L6-v2"));
     let model = MiniLm::load(&dir, &cfg, &device);
     let vocab = Vocab::load(&dir.join("vocab.txt"));
 
@@ -600,7 +603,13 @@ fn main() {
     // contracted; `Batch` and `BatchB` are exclusive and survive. The dims decide
     // the whole similarity matrix, no transpose in sight.
     let sim: NamedTensor<dims![Batch, BatchB], 2> = dot(sentences, asked);
-    let sim = read_matrix(&sim);
+    // One row per sentence, one column per query.
+    let width = sim.sizes()[1];
+    let sim: Vec<Vec<f32>> = sim
+        .to_vec::<f32>()
+        .chunks(width)
+        .map(|row| row.to_vec())
+        .collect();
     for (q, query) in queries.iter().enumerate() {
         let mut ranked: Vec<usize> = (0..corpus.len()).collect();
         ranked.sort_by(|&a, &b| sim[b][q].total_cmp(&sim[a][q]));
@@ -650,13 +659,6 @@ fn main() {
 /// variant of this idiom; the mask means the same thing either way.
 const MASKED: f32 = f32::NEG_INFINITY;
 
-/// Where the checkpoint lives. `MINILM_DIR` overrides the default.
-fn model_dir() -> PathBuf {
-    std::env::var_os("MINILM_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("models/all-MiniLM-L6-v2"))
-}
-
 /// One batch of token ids plus the two masks the forward pass needs, built
 /// together so ids and masks cannot describe different batches.
 ///
@@ -695,14 +697,4 @@ fn inputs(
     ));
     let keep = NamedTensor::new(Tensor::<2>::from_data(TensorData::new(keep, shape), device));
     (tokens, penalty, keep)
-}
-
-/// A `[Batch, BatchB]` similarity matrix as one row per sentence, one column per
-/// query.
-fn read_matrix(t: &NamedTensor<dims![Batch, BatchB], 2>) -> Vec<Vec<f32>> {
-    let queries = t.sizes()[1];
-    t.to_vec::<f32>()
-        .chunks(queries)
-        .map(|row| row.to_vec())
-        .collect()
 }
