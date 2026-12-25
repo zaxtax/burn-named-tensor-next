@@ -304,8 +304,7 @@ fn pool(x: Stream, keep: &KeepMask) -> Sentence {
     mean.mul(inv_norm)
 }
 
-/// One `F32` tensor, in the shape the file records.
-fn tensor<const D: usize>(file: &SafeTensors, name: &str, device: &Device) -> Tensor<D> {
+fn from_checkpoint<const D: usize>(file: &SafeTensors, name: &str, device: &Device) -> Tensor<D> {
     let view = file
         .tensor(name)
         .unwrap_or_else(|e| panic!("no tensor {name} in the checkpoint: {e}"));
@@ -332,8 +331,8 @@ fn param<const D: usize>(t: Tensor<D>) -> Param<Tensor<D>> {
 /// HuggingFace stores a linear map as `[out, in]`; burn's `Linear` wants
 /// `[in, out]`, so the weight is transposed once, here.
 fn linear_from(file: &SafeTensors, name: &str, device: &Device) -> Linear {
-    let weight: Tensor<2> = tensor(file, &format!("{name}.weight"), device);
-    let bias: Tensor<1> = tensor(file, &format!("{name}.bias"), device);
+    let weight: Tensor<2> = from_checkpoint(file, &format!("{name}.weight"), device);
+    let bias: Tensor<1> = from_checkpoint(file, &format!("{name}.bias"), device);
     assert_eq!(
         weight.dims()[0],
         bias.dims()[0],
@@ -349,7 +348,7 @@ fn linear_from(file: &SafeTensors, name: &str, device: &Device) -> Linear {
 
 fn embedding_from(file: &SafeTensors, name: &str, device: &Device) -> Embedding {
     Embedding {
-        weight: param(tensor(file, &format!("{name}.weight"), device)),
+        weight: param(from_checkpoint(file, &format!("{name}.weight"), device)),
     }
 }
 
@@ -360,8 +359,10 @@ fn layer_norm_from(file: &SafeTensors, name: &str, cfg: &Config, device: &Device
     let mut ln = LayerNormConfig::new(cfg.d_model)
         .with_epsilon(1e-12)
         .init(device);
-    ln.gamma = param(tensor(file, &format!("{name}.weight"), device));
-    ln.beta = Some(param(tensor(file, &format!("{name}.bias"), device)));
+    let weight = from_checkpoint(file, &format!("{name}.weight"), device);
+    let bias = from_checkpoint(file, &format!("{name}.bias"), device);
+    ln.gamma = param(weight);
+    ln.beta = Some(param(bias));
     ln
 }
 
