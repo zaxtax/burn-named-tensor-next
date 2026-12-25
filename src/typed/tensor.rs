@@ -1,4 +1,5 @@
 use burn::prelude::*;
+use burn::tensor::kind::Basic;
 use burn::tensor::{DType, Element, Slice, activation};
 use std::marker::PhantomData;
 use std::ops::{Add, Div, Mul, Neg, Sub};
@@ -6,8 +7,11 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 use super::dims::*;
 use super::ops::NamedOut;
 
-pub struct NamedTensor<S, const D: usize> {
-    pub inner: Tensor<D>,
+pub struct NamedTensor<S, const D: usize, K = Float>
+where
+    K: Basic,
+{
+    pub inner: Tensor<D, K>,
     pub names: Vec<&'static str>,
     _s: PhantomData<fn() -> S>,
 }
@@ -37,8 +41,8 @@ macro_rules! def_checked_binop {
     };
 }
 
-impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
-    pub fn new(t: Tensor<D>) -> Self {
+impl<S: NameList + Rank, const D: usize, K: Basic> NamedTensor<S, D, K> {
+    pub fn new(t: Tensor<D, K>) -> Self {
         assert!(
             D == S::RANK,
             "named-tensor: declared rank {D} but dim list `[{}]` has {} dims",
@@ -58,17 +62,13 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         Self::new(Tensor::from_data(data, device))
     }
 
-    /// Build from a flat `Vec` of elements and a shape.
-    pub fn from_floats<E: Element>(data: Vec<E>, shape: impl Into<Shape>, device: &Device) -> Self {
-        Self::new(Tensor::from_data(TensorData::new(data, shape), device))
-    }
-
-    pub fn into_inner(self) -> Tensor<D> {
+    pub fn into_inner(self) -> Tensor<D, K> {
         self.inner
     }
 
     /// Run `f` on the numbers and keep every dim name: the seam for a stock burn
-    /// module or any shape-preserving edit.
+    /// module or any shape-preserving edit. `f` may return a different kind, since
+    /// converting numbers does not move an axis, but not a different rank.
     ///
     /// The caller claims that `f` returns a tensor with the same axes, in the same
     /// order, because names are exactly what the closure cannot see. Anything that
@@ -81,7 +81,10 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     ///     x.map_inner(|t| ln.forward(t))
     /// }
     /// ```
-    pub fn map_inner(self, f: impl FnOnce(Tensor<D>) -> Tensor<D>) -> Self {
+    pub fn map_inner<F, K2: Basic>(self, f: F) -> NamedTensor<S, D, K2>
+    where
+        F: FnOnce(Tensor<D, K>) -> Tensor<D, K2>,
+    {
         NamedTensor::new(f(self.inner))
     }
 
@@ -119,6 +122,19 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     }
     pub fn dims_str(&self) -> String {
         format!("({})", self.names.join(","))
+    }
+}
+
+/// Everything that adds, multiplies or reduces, on the default `Float` kind.
+///
+/// Burn would allow most of it on `Int` too (its sums, slices and shapes are
+/// kind-agnostic), but only the activations and transcendentals are genuinely
+/// float-only. Splitting this block by kind is separate work; until then the
+/// arithmetic is what `NamedTensor<S, D>` without a kind means.
+impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
+    /// Build from a flat `Vec` of elements and a shape.
+    pub fn from_floats<E: Element>(data: Vec<E>, shape: impl Into<Shape>, device: &Device) -> Self {
+        Self::new(Tensor::from_data(TensorData::new(data, shape), device))
     }
 
     /// Reduce over named dims `Ks`, keeping the rest in order. `Out` is computed
@@ -632,9 +648,9 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     def_checked_binop!(div, "divide", /);
 }
 
-impl<S, const D: usize> Clone for NamedTensor<S, D>
+impl<S, const D: usize, K: Basic> Clone for NamedTensor<S, D, K>
 where
-    Tensor<D>: Clone,
+    Tensor<D, K>: Clone,
 {
     fn clone(&self) -> Self {
         Self {
@@ -644,17 +660,17 @@ where
         }
     }
 }
-impl<S, const D: usize> std::fmt::Debug for NamedTensor<S, D>
+impl<S, const D: usize, K: Basic> std::fmt::Debug for NamedTensor<S, D, K>
 where
-    Tensor<D>: std::fmt::Debug,
+    Tensor<D, K>: std::fmt::Debug,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.inner.fmt(f)
     }
 }
-impl<S, const D: usize> std::fmt::Display for NamedTensor<S, D>
+impl<S, const D: usize, K: Basic> std::fmt::Display for NamedTensor<S, D, K>
 where
-    Tensor<D>: std::fmt::Display,
+    Tensor<D, K>: std::fmt::Display,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if D == 0 {

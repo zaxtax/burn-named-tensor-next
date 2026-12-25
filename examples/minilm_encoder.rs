@@ -58,6 +58,8 @@ dim!(
     Batch, BatchB, SeqLen, Hidden, Head, HeadDim, FF, Keys, Queries
 );
 
+/// `[Batch, SeqLen]`: word ids, the one kind other than float this file names.
+type Ids = NamedTensor<dims![Batch, SeqLen], 2, Int>;
 /// The residual stream: one vector per token.
 type Stream = NamedTensor<dims![Batch, SeqLen, Hidden], 3>;
 /// `[Batch, Head, Queries, HeadDim]`: queries. `Queries` and `Keys` are
@@ -164,7 +166,7 @@ impl MiniLm {
         }
     }
 
-    fn encode(&self, tokens: Tensor<2, Int>, mask: &KeyMask, cfg: &Config) -> Stream {
+    fn encode(&self, tokens: Ids, mask: &KeyMask, cfg: &Config) -> Stream {
         let mut x = self.embed(tokens);
         for layer in &self.layers {
             let attended = attention(layer, x.clone(), mask, cfg);
@@ -183,9 +185,10 @@ impl MiniLm {
     /// burn does gathers positionally, and a named gather is still crate work.
     /// `Hidden` re-enters on the way out, the same escape hatch a named
     /// `conv1d` would need.
-    fn embed(&self, tokens: Tensor<2, Int>) -> Stream {
-        let seq = tokens.shape()[1];
-        let word: Stream = NamedTensor::new(self.word.forward(tokens));
+    fn embed(&self, tokens: Ids) -> Stream {
+        let seq = tokens.sizes()[1];
+        // The lookup changes both kinds and rank, so the names stop here.
+        let word: Stream = NamedTensor::new(self.word.forward(tokens.into_inner()));
         let table: NamedTensor<dims![SeqLen, Hidden], 2> = NamedTensor::new(self.pos.weight.val());
         let pos: NamedTensor<dims![SeqLen, Hidden], 2> = table.slice_by(SeqLen, 0..seq);
 
@@ -671,7 +674,7 @@ fn inputs(
     texts: &[&str],
     cfg: &Config,
     device: &Device,
-) -> (Tensor<2, Int>, KeyMask, KeepMask) {
+) -> (Ids, KeyMask, KeepMask) {
     let mut rows: Vec<Vec<i32>> = texts
         .iter()
         .map(|text| vocab.encode(text, cfg.max_seq))
@@ -691,6 +694,7 @@ fn inputs(
     }
 
     let tokens = Tensor::<2, Int>::from_data(TensorData::new(rows.concat(), shape), device);
+    let tokens: Ids = NamedTensor::new(tokens);
     let penalty = NamedTensor::new(Tensor::<2>::from_data(
         TensorData::new(penalty, shape),
         device,

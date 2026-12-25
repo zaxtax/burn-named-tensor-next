@@ -1,6 +1,6 @@
 #![allow(clippy::type_complexity)]
 
-use burn::tensor::{DType, Shape, Tensor, TensorData};
+use burn::tensor::{DType, Int, Shape, Tensor, TensorData};
 use named_tensor::typed::{
     NamedTensor, ScalarTensor, add, align_as, align_to, concat, div, dot, matmul, mul, permute,
     rename, stack, sub, sum,
@@ -1447,4 +1447,21 @@ fn isel_can_reach_rank_zero() {
     let v: NamedTensor<dims![N], 1> = NamedTensor::new(Tensor::from_data([7.0f32, 8.0], &dev));
     let scalar: ScalarTensor = v.isel(s![N => -1]);
     assert_eq!(scalar.into_scalar::<f32>(), 8.0);
+}
+
+#[test]
+fn an_int_tensor_can_carry_names_too() {
+    let dev = dev();
+    let ids: NamedTensor<dims![Batch, SeqLen], 2, Int> = NamedTensor::new(
+        Tensor::<2, Int>::from_data(TensorData::from([[1i32, 2, 0]]), &dev),
+    );
+    assert_eq!(ids.dim_names(), &["Batch", "SeqLen"]);
+    assert_eq!(ids.sizes(), [1, 3]);
+
+    // The names outlive the kind, so the mask keeps them: an id of 0 is padding.
+    let keep: NamedTensor<dims![Batch, SeqLen], 2> = ids.map_inner(|t| t.not_equal_elem(0).float());
+    assert_eq!(keep.dim_names(), &["Batch", "SeqLen"]);
+    keep.inner
+        .into_data()
+        .assert_eq(&TensorData::from([[1.0f32, 1.0, 0.0]]), true);
 }

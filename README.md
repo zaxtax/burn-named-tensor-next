@@ -125,7 +125,7 @@ does.
 
 | Capability | Typed (`named_tensor::typed`) | Untyped (`named_tensor`) |
 |---|---|---|
-| **Struct** | `NamedTensor<S, D>`: dim list `S` is in the type | `NamedTensor<D>`: dims stored as strings at runtime |
+| **Struct** | `NamedTensor<S, D, K = Float>`: dim list `S` is in the type, `K` is burn's kind | `NamedTensor<D>`: dims stored as strings at runtime |
 | **Import** | `use named_tensor::typed::*;` | `use named_tensor::untyped::*;`; also re-exported at the crate root for `use named_tensor::*;` |
 | **`matmul`** | Contracted dims inferred from the return-type annotation | Contracted dim(s) passed explicitly: `matmul(x, w, "Hidden")` |
 | **`dot`** | Contracts every shared dim name; return type selects `ScalarTensor` or `NamedTensor` | Same rule; surviving rank stated in the annotation: `let s: ScalarTensor = dot(u, v)`, `let o: NamedTensor<2> = dot(a, b)` |
@@ -136,6 +136,25 @@ does.
 | **`slice`** | Spec dims compile-checked: `t.slice(s![SeqLen => 5..10])` | String keys, runtime-checked: `t.slice(s!["SeqLen" => 5..10])` |
 | **`isel_by`** | Output dim list computed by `Remove`: `t.isel_by(SeqLen, -1)` | Output rank annotated: `let r: NamedTensor<2> = t.isel_by("SeqLen", -1)` |
 | **`isel`** | One spec, output list computed by `RemoveAll`: `t.isel(s![Batch => 0, SeqLen => -1])` | Not implemented; `s!["Batch" => 0]` narrows to extent 1, so a drop is `slice` + `squeeze` |
+
+The kind parameter has a default, so `NamedTensor<S, D>` means floats and every
+spelling from before this existed still resolves. A dim list and its rank are
+the same fact whatever the numbers are, and burn already parameterises its own
+`Tensor<D, K>` the same way, so the names reach tensors of ids as well:
+
+```rust,ignore
+type Ids = NamedTensor<dims![Batch, SeqLen], 2, Int>;
+type Keep = NamedTensor<dims![Batch, SeqLen], 2>;
+
+let keep: Keep = ids.map_inner(|t| t.not_equal_elem(0).float());
+```
+
+`map_inner` keeps the dim names and may change the kind, since a conversion does
+not move an axis. Changing the rank is still a seam, as it is for floats. The
+methods that add, multiply or reduce live in one block on the default kind, so
+an `Int` named tensor can be built, read, printed and converted, but not added
+or reduced. Burn would allow most of that on ids too; splitting the block by
+kind is the next step, not something this change already does.
 
 Element-wise arithmetic has four entry points in the typed module, trading
 annotation cost against how much the compiler can prove:
