@@ -1,9 +1,9 @@
 //! Named slicing, xarray-style: dims are addressed by name, in any order,
-//! and unmentioned dims are kept whole. Specs are built with the [`s!`]
+//! and unmentioned dims are kept whole. Specs are built with the [`s!`](crate::s)
 //! macro and applied with `slice`/`slice_assign`/`slice_fill` on both the
-//! typed and untyped [`NamedTensor`]s.
+//! typed and untyped [`NamedTensor`](crate::typed::NamedTensor)s.
 
-use crate::typed::DimName;
+use crate::typed::{DimName, NameList};
 use std::marker::PhantomData;
 
 pub use burn::tensor::Slice;
@@ -20,6 +20,28 @@ impl<D: DimName> DimSlice<D> {
     pub fn new<S: Into<Slice>>(_dim: D, slice: S) -> Self {
         Self {
             slice: slice.into(),
+            _dim: PhantomData,
+        }
+    }
+}
+
+/// An index bound to a compile-time dim name: the entry that
+/// [`isel`](crate::typed::NamedTensor::isel) lowers with.
+///
+/// Kept distinct from [`DimSlice`] so that narrowing and dropping cannot be
+/// confused. `s![Batch => 0]` builds a `DimIndex` and `s![Batch => 0..1]` builds
+/// a `DimSlice`; [`slice`](crate::typed::NamedTensor::slice) takes either (an
+/// index narrows to extent 1) and `isel` takes only the former.
+#[derive(Clone, Debug)]
+pub struct DimIndex<D> {
+    pub(crate) index: isize,
+    _dim: PhantomData<D>,
+}
+
+impl<D: DimName> DimIndex<D> {
+    pub fn new(_dim: D, index: isize) -> Self {
+        Self {
+            index,
             _dim: PhantomData,
         }
     }
@@ -43,7 +65,7 @@ impl StrSlice {
 
 /// A named slice spec applicable to the typed dim list `S`.
 ///
-/// Built by [`s!`] as a cons list `(DimSlice<A>, (DimSlice<B>, ()))`. Each
+/// Built by [`s!`](crate::s) as a cons list `(DimSlice<A>, (DimSlice<B>, ()))`. Each
 /// entry is checked against `S` at compile time via
 /// [`Contains`](crate::typed::Contains); the axis itself is resolved at
 /// runtime from the tensor's dim names.
@@ -61,6 +83,15 @@ impl<S> SliceSpec<S, ()> for () {
     fn write(self, _names: &[&'static str], _slices: &mut [Slice]) {}
 }
 
+/// The axis `D` occupies, by name. The compile-time half of the lookup is the
+/// caller's [`Contains`](crate::typed::Contains) bound.
+fn typed_axis<D: DimName>(names: &[&'static str]) -> usize {
+    names
+        .iter()
+        .position(|&n| n == D::NAME)
+        .unwrap_or_else(|| panic!("named-tensor: dim '{}' not found in {names:?}", D::NAME))
+}
+
 impl<S, D, I, Rest, IRest> SliceSpec<S, (I, IRest)> for (DimSlice<D>, Rest)
 where
     D: DimName,
@@ -68,12 +99,60 @@ where
     Rest: SliceSpec<S, IRest>,
 {
     fn write(self, names: &[&'static str], slices: &mut [Slice]) {
-        let axis = names
-            .iter()
-            .position(|&n| n == D::NAME)
-            .unwrap_or_else(|| panic!("named-tensor: dim '{}' not found in {names:?}", D::NAME));
-        slices[axis] = self.0.slice;
+        slices[typed_axis::<D>(names)] = self.0.slice;
         self.1.write(names, slices);
+    }
+}
+
+impl<S, D, I, Rest, IRest> SliceSpec<S, (I, IRest)> for (DimIndex<D>, Rest)
+where
+    D: DimName,
+    S: crate::typed::Contains<D, I>,
+    Rest: SliceSpec<S, IRest>,
+{
+    fn write(self, names: &[&'static str], slices: &mut [Slice]) {
+        slices[typed_axis::<D>(names)] = Slice::index(self.0.index);
+        self.1.write(names, slices);
+    }
+}
+
+/// A named *index* spec: every entry picks one index, so every dim it names is
+/// dropped. Built by [`s!`](crate::s) as `(DimIndex<A>, (DimIndex<B>, ()))`.
+///
+/// The dim list is carried as an associated type, which is what lets
+/// [`RemoveAll`](crate::typed::RemoveAll) fold the whole list away and compute
+/// the output dim list from a single spec.
+#[diagnostic::on_unimplemented(
+    message = "not a valid named index spec for this tensor",
+    label = "expected `s![Dim => 0, …]` index entries with dims from this tensor",
+    note = "a range entry (`s![Dim => 0..2]`) narrows and keeps the dim; only an integer entry drops it"
+)]
+pub trait IndexSpec<S, Idx> {
+    /// The dims this spec names, in the order written.
+    type Dims: NameList;
+    /// Write `Slice::index` into each named axis, recording the axis numbers in
+    /// `dropped` so the caller drops exactly those and not every extent-1 dim.
+    fn write(self, names: &[&'static str], slices: &mut [Slice], dropped: &mut Vec<usize>);
+}
+
+impl<S> IndexSpec<S, ()> for () {
+    type Dims = crate::DNil;
+    fn write(self, _names: &[&'static str], _slices: &mut [Slice], _dropped: &mut Vec<usize>) {}
+}
+
+impl<S, D, I, Rest, IRest> IndexSpec<S, (I, IRest)> for (DimIndex<D>, Rest)
+where
+    D: DimName,
+    S: crate::typed::Contains<D, I>,
+    Rest: IndexSpec<S, IRest>,
+    <Rest as IndexSpec<S, IRest>>::Dims: NameList,
+{
+    type Dims = crate::DCons<D, <Rest as IndexSpec<S, IRest>>::Dims>;
+    fn write(self, names: &[&'static str], slices: &mut [Slice], dropped: &mut Vec<usize>) {
+        let axis = typed_axis::<D>(names);
+        slices[axis] = Slice::index(self.0.index);
+        dropped.push(axis);
+        self.1.write(names, slices, dropped);
     }
 }
 
@@ -117,6 +196,7 @@ impl<D: DimName, Rest: UntypedSliceSpec> UntypedSliceSpec for (DimSlice<D>, Rest
 ///   against the tensor's dim list)
 /// * `s!["Batch" => 0..16]`: string-keyed spec for untyped tensors
 ///   (runtime-checked)
+/// * `s![Batch => 0, Head => 0]`: typed index entries, which `isel` drops
 /// * `s![Batch => 0..16;2]`: per-dim step, like burn's `s!`
 /// * `s![0..24;2]`: single bare extent, producing a plain [`Slice`] for
 ///   name-taking methods like `slice_by`
@@ -137,6 +217,19 @@ macro_rules! s {
     ($name:literal => $range:expr $(, $($rest:tt)*)?) => {
         (
             $crate::StrSlice::new($name, $range),
+            $crate::s!($($($rest)*)?),
+        )
+    };
+    // Typed index entry: picks one index and drops the dim (see `isel`).
+    ($dim:expr => - $i:literal $(, $($rest:tt)*)?) => {
+        (
+            $crate::DimIndex::new($dim, -$i),
+            $crate::s!($($($rest)*)?),
+        )
+    };
+    ($dim:expr => $i:literal $(, $($rest:tt)*)?) => {
+        (
+            $crate::DimIndex::new($dim, $i as isize),
             $crate::s!($($($rest)*)?),
         )
     };

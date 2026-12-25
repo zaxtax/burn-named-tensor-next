@@ -299,6 +299,45 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         NamedTensor::new(sliced.reshape::<D_OUT, _>(sizes))
     }
 
+    /// Selects one index along each of the dims its spec names, and removes all
+    /// of them: `x.isel(s![Batch => 0, Head => 0])` (xarray's `isel` with a dict
+    /// of integer indexers).
+    ///
+    /// The output dim list is `RemoveAll`-computed from the spec, so one
+    /// annotation sees the whole drop. Entries must be integers, which the type
+    /// system enforces: a range entry builds a [`DimSlice`](crate::DimSlice),
+    /// which only narrows, and this method does not accept it.
+    ///
+    /// ```compile_fail,E0277
+    /// # use burn::prelude::*;
+    /// # use named_tensor::typed::NamedTensor;
+    /// # use named_tensor::{dim, dims, s};
+    /// # dim!(Head, Queries, Keys);
+    /// # fn f(x: NamedTensor<dims![Head, Queries, Keys], 3>) {
+    /// // A range narrows and keeps the dim: no such `isel`.
+    /// let _: NamedTensor<dims![Queries, Keys], 2> = x.isel(s![Head => 0..2]);
+    /// # }
+    /// ```
+    pub fn isel<Spec, Idx, KIdx, Out, const D_OUT: usize>(
+        self,
+        spec: Spec,
+    ) -> NamedTensor<Out, D_OUT>
+    where
+        Spec: crate::slice::IndexSpec<S, Idx>,
+        S: RemoveAll<<Spec as crate::slice::IndexSpec<S, Idx>>::Dims, KIdx, Output = Out>
+            + NameList
+            + Rank,
+        Out: NameList + Rank,
+    {
+        let mut slices = vec![Slice::full(); D];
+        let mut dropped = Vec::new();
+        spec.write(&self.names, &mut slices, &mut dropped);
+        let shape = self.inner.shape().to_vec();
+        let kept: Vec<usize> = (0..D).filter(|axis| !dropped.contains(axis)).collect();
+        let sizes: [usize; D_OUT] = std::array::from_fn(|i| shape[kept[i]]);
+        NamedTensor::new(self.inner.slice(&slices).reshape::<D_OUT, _>(sizes))
+    }
+
     /// Removes dim `Dm` from the tensor. Panics if its size is not 1; use
     /// [`isel_by`](Self::isel_by) to pick an index along a larger dim.
     pub fn squeeze_dim<Dm, I, Out, const D_OUT: usize>(self, _dim: Dm) -> NamedTensor<Out, D_OUT>

@@ -50,11 +50,11 @@ let bias: NamedTensor<dims![Vocab], 1> =
 let out: NamedTensor<dims![Batch, SeqLen, Vocab], 3> =
     logits.add(bias);
 
-// Index by name: slice keeps the dims, squeeze drops a size-1 dim
+// Index by name: slice keeps the dims, isel drops the ones it names
 let recent = out.clone().slice(s![SeqLen => 5..10]);          // same type, SeqLen now 5
 let head = out.clone().slice_by(SeqLen, 0..4);                // single-dim shorthand
 let first: NamedTensor<dims![SeqLen, Vocab], 2> =
-    out.clone().slice_by(Batch, 0..1).squeeze_dim(Batch);     // Batch gone from the type
+    out.clone().isel(s![Batch => 0]);                         // Batch gone from the type
 
 // Reduce over named dims: the summed dims leave the type, the rest stays
 let summed: NamedTensor<dims![Batch, Vocab], 2> =
@@ -135,6 +135,7 @@ does.
 | **`squeeze`** | Dims to drop named explicitly: `t.squeeze::<dims![Batch], _, _, 2>()`, or one at a time with `t.squeeze_dim(Batch)` | Drops all size-1 dims: `t.squeeze::<2>()`, or one by name: `t.squeeze_dim("Batch")` |
 | **`slice`** | Spec dims compile-checked: `t.slice(s![SeqLen => 5..10])` | String keys, runtime-checked: `t.slice(s!["SeqLen" => 5..10])` |
 | **`isel_by`** | Output dim list computed by `Remove`: `t.isel_by(SeqLen, -1)` | Output rank annotated: `let r: NamedTensor<2> = t.isel_by("SeqLen", -1)` |
+| **`isel`** | One spec, output list computed by `RemoveAll`: `t.isel(s![Batch => 0, SeqLen => -1])` | Not implemented; `s!["Batch" => 0]` narrows to extent 1, so a drop is `slice` + `squeeze` |
 
 Element-wise arithmetic has four entry points in the typed module, trading
 annotation cost against how much the compiler can prove:
@@ -296,8 +297,10 @@ requires `S: Contains<D, Idx>`, so a spec that names a dim the tensor
 doesn't carry has no valid index and fails to compile. The axis *position*
 is then resolved at runtime by name, which is what lets a single spec value
 slice tensors with different dim orders. Dim-dropping operations
-(`isel_by`, `squeeze_dim`, `squeeze`) compute their output dim lists with
-`Remove`/`RemoveAll` from §4, exactly like `sum_dims` and `mean_dims`.
+(`isel`, `isel_by`, `squeeze_dim`, `squeeze`) compute their output dim lists
+with `Remove`/`RemoveAll` from §4, exactly like `sum_dims` and `mean_dims`.
+`isel` takes the whole spec at once, so the same list machinery removes a
+list of dims rather than one at a time.
 
 ## What the compiler catches
 
@@ -401,6 +404,7 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 | `align_as(t, other)` | `S: Subset<SR>` | Align `t` to `other`'s dim list; extra dims become size-1 |
 | `t.slice(spec)` | per entry: `S: Contains<D>` | Every dim in the spec must exist; rank and dim list unchanged |
 | `t.isel_by(D, i)` | `S: Contains<D>`, `S: Remove<D, Output=Out>` | Indexed dim must exist; output type has it removed |
+| `t.isel(s![D => 0, …])` | per entry: `S: Contains<D>`, then `S: RemoveAll<Spec::Dims, Output=Out>` | Indexes several dims at once and removes all of them; output list computed from the spec. Integer entries only: a range entry builds a `DimSlice`, which `isel` rejects |
 | `t.squeeze_dim(D)` | `S: Contains<D>`, `S: Remove<D, Output=Out>` | Dim must exist (and be size 1 at runtime); output type has it removed |
 | `t.squeeze::<Ks>()` | `S: RemoveAll<Ks, Output=Out>` | Listed dims must exist (and be size 1 at runtime); output type has them removed |
 

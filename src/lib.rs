@@ -10,7 +10,7 @@ pub use untyped::*;
 pub use typed::{DCons, DNil, DimName};
 
 // Re-export types needed by the `s!` macro.
-pub use slice::{DimSlice, Slice, StrSlice};
+pub use slice::{DimIndex, DimSlice, IndexSpec, Slice, StrSlice};
 
 /// Rewrite infix `+`, `-`, `*`, and `/` into the compile-time checked methods
 /// of the same name.

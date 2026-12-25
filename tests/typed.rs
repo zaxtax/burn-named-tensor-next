@@ -894,6 +894,58 @@ fn isel_by_drops_the_named_dim() {
 }
 
 #[test]
+fn isel_drops_every_dim_the_spec_names() {
+    let dev = dev();
+    let t: NamedTensor<dims![Batch, SeqLen, Hidden], 3> = NamedTensor::new(Tensor::from_data(
+        TensorData::new(
+            (0..24).map(|x| x as f32).collect::<Vec<_>>(),
+            [2usize, 3, 4],
+        ),
+        &dev,
+    ));
+
+    // The same numbers as the `isel_by` chain above, in one call.
+    let row: NamedTensor<dims![Hidden], 1> = t.clone().isel(s![Batch => 0, SeqLen => 2]);
+    assert_eq!(row.dim_names(), &["Hidden"]);
+    assert_eq!(row.to_vec::<f32>(), vec![8.0, 9.0, 10.0, 11.0]);
+
+    // Entries may be written in any order, and negative indices count from the end.
+    let row: NamedTensor<dims![Hidden], 1> = t.clone().isel(s![SeqLen => -1, Batch => 1]);
+    assert_eq!(row.to_vec::<f32>(), vec![20.0, 21.0, 22.0, 23.0]);
+
+    // Dims the spec does not name stay, extents and all.
+    let slab: NamedTensor<dims![SeqLen, Hidden], 2> = t.isel(s![Batch => 1]);
+    assert_eq!(slab.dim_names(), &["SeqLen", "Hidden"]);
+    assert_eq!(slab.sizes(), [3, 4]);
+}
+
+#[test]
+fn isel_drops_by_position_not_by_extent() {
+    // A kept dim of size 1 survives: only the axes the spec names are dropped.
+    let dev = dev();
+    let t: NamedTensor<dims![M, N, K], 3> = NamedTensor::new(Tensor::from_data(
+        TensorData::new(vec![1.0f32, 2.0, 3.0, 4.0], [1usize, 1, 4]),
+        &dev,
+    ));
+    let out: NamedTensor<dims![N, K], 2> = t.isel(s![M => 0]);
+    assert_eq!(out.dim_names(), &["N", "K"]);
+    assert_eq!(out.sizes(), [1, 4]);
+}
+
+#[test]
+fn an_index_entry_still_narrows_when_sliced() {
+    // `s![Batch => 1]` builds an index entry; `slice` honours it as extent 1.
+    let dev = dev();
+    let t: NamedTensor<dims![Batch, SeqLen], 2> = NamedTensor::new(Tensor::from_data(
+        TensorData::new((0..6).map(|x| x as f32).collect::<Vec<_>>(), [2usize, 3]),
+        &dev,
+    ));
+    let out: NamedTensor<dims![Batch, SeqLen], 2> = t.slice(s![Batch => 1]);
+    assert_eq!(out.sizes(), [1, 3]);
+    assert_eq!(out.to_vec::<f32>(), vec![3.0, 4.0, 5.0]);
+}
+
+#[test]
 fn concat_along_named_dim() {
     let dev = dev();
     let a: NamedTensor<dims![M, N], 2> = NamedTensor::new(Tensor::from_data(
@@ -1373,4 +1425,12 @@ fn neg_rank1_and_roundtrip() {
     back.inner
         .into_data()
         .assert_eq(&TensorData::new(vec![1.5f32, -2.5, 0.0], [3usize]), true);
+}
+
+#[test]
+fn isel_can_reach_rank_zero() {
+    let dev = dev();
+    let v: NamedTensor<dims![N], 1> = NamedTensor::new(Tensor::from_data([7.0f32, 8.0], &dev));
+    let scalar: ScalarTensor = v.isel(s![N => -1]);
+    assert_eq!(scalar.into_scalar::<f32>(), 8.0);
 }
