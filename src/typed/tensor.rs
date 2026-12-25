@@ -76,14 +76,66 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         format!("({})", self.names.join(","))
     }
 
-    /// Mean-reduce over named dims `Ks`.
-    pub fn mean_dims<Ks, Out, Idx, const D_OUT: usize>(self) -> <Out as NamedOut<D_OUT>>::Out
+    /// Reduce over named dims `Ks`, keeping the rest in order. `Out` is computed
+    /// by `RemoveAll`, so the caller names only the dims that go:
+    /// `x.sum_dims::<dims![SeqLen], _, _>()`. `D_OUT` is the rank left.
+    pub fn sum_dims<Ks, Idx, const D_OUT: usize>(
+        self,
+    ) -> <<S as RemoveAll<Ks, Idx>>::Output as NamedOut<D_OUT>>::Out
     where
         Ks: NameList,
-        S: RemoveAll<Ks, Idx, Output = Out>,
-        Out: NamedOut<D_OUT>,
+        S: RemoveAll<Ks, Idx>,
+        <S as RemoveAll<Ks, Idx>>::Output: NamedOut<D_OUT>,
     {
-        super::ops::mean_dims::<Ks, Out, S, Idx, D, D_OUT>(self)
+        super::ops::sum_dims::<Ks, _, S, Idx, D, D_OUT>(self)
+    }
+
+    /// Mean over named dims `Ks`, keeping the rest in order.
+    pub fn mean_dims<Ks, Idx, const D_OUT: usize>(
+        self,
+    ) -> <<S as RemoveAll<Ks, Idx>>::Output as NamedOut<D_OUT>>::Out
+    where
+        Ks: NameList,
+        S: RemoveAll<Ks, Idx>,
+        <S as RemoveAll<Ks, Idx>>::Output: NamedOut<D_OUT>,
+    {
+        super::ops::mean_dims::<Ks, _, S, Idx, D, D_OUT>(self)
+    }
+
+    /// Max over named dims `Ks`, keeping the rest in order.
+    pub fn max_dims<Ks, Idx, const D_OUT: usize>(
+        self,
+    ) -> <<S as RemoveAll<Ks, Idx>>::Output as NamedOut<D_OUT>>::Out
+    where
+        Ks: NameList,
+        S: RemoveAll<Ks, Idx>,
+        <S as RemoveAll<Ks, Idx>>::Output: NamedOut<D_OUT>,
+    {
+        super::ops::max_dims::<Ks, _, S, Idx, D, D_OUT>(self)
+    }
+
+    /// Min over named dims `Ks`, keeping the rest in order.
+    pub fn min_dims<Ks, Idx, const D_OUT: usize>(
+        self,
+    ) -> <<S as RemoveAll<Ks, Idx>>::Output as NamedOut<D_OUT>>::Out
+    where
+        Ks: NameList,
+        S: RemoveAll<Ks, Idx>,
+        <S as RemoveAll<Ks, Idx>>::Output: NamedOut<D_OUT>,
+    {
+        super::ops::min_dims::<Ks, _, S, Idx, D, D_OUT>(self)
+    }
+
+    /// Product over named dims `Ks`, keeping the rest in order.
+    pub fn prod_dims<Ks, Idx, const D_OUT: usize>(
+        self,
+    ) -> <<S as RemoveAll<Ks, Idx>>::Output as NamedOut<D_OUT>>::Out
+    where
+        Ks: NameList,
+        S: RemoveAll<Ks, Idx>,
+        <S as RemoveAll<Ks, Idx>>::Output: NamedOut<D_OUT>,
+    {
+        super::ops::prod_dims::<Ks, _, S, Idx, D, D_OUT>(self)
     }
 
     /// Reduce over every dim, giving a [`ScalarTensor`].

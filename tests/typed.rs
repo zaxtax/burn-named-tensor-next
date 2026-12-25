@@ -3,7 +3,7 @@
 use burn::tensor::{DType, Shape, Tensor, TensorData};
 use named_tensor::typed::{
     NamedTensor, ScalarTensor, add, align_as, align_to, concat, div, dot, matmul, mul, permute,
-    rename, stack, sub, sum, sum_dims,
+    rename, stack, sub, sum,
 };
 use named_tensor::{dim, dims, s};
 
@@ -352,7 +352,7 @@ fn sum_and_rename() {
     let dev = dev();
     let t: NamedTensor<dims![SeqLen, Features], 2> =
         NamedTensor::new(Tensor::ones(Shape::new([4usize, 8]), &dev));
-    let s: NamedTensor<dims![Features], 1> = sum_dims::<dims![SeqLen], _, _, _, 2, 1>(t);
+    let s: NamedTensor<dims![Features], 1> = t.sum_dims::<dims![SeqLen], _, _>();
     assert_eq!(s.dim_names(), &["Features"]);
     assert_eq!(s.shape().to_vec(), [8]);
     let h: NamedTensor<dims![Hidden], 1> = rename::<Features, Hidden, _, _, _, 1>(s);
@@ -364,7 +364,7 @@ fn sum_to_scalar() {
     let dev = dev();
     let t: NamedTensor<dims![SeqLen, Features], 2> =
         NamedTensor::new(Tensor::ones(Shape::new([4usize, 8]), &dev));
-    let s: NamedTensor<dims![Features], 1> = sum_dims::<dims![SeqLen], _, _, _, 2, 1>(t);
+    let s: NamedTensor<dims![Features], 1> = t.sum_dims::<dims![SeqLen], _, _>();
     let h: NamedTensor<dims![Hidden], 1> = rename::<Features, Hidden, _, _, _, 1>(s);
     let total: ScalarTensor = sum(h);
     assert_eq!(total.into_scalar::<f32>(), 32.0);
@@ -377,7 +377,7 @@ fn mean_reduce() {
         TensorData::new(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], [2usize, 4]),
         &dev,
     ));
-    let m: NamedTensor<dims![Features], 1> = t.mean_dims::<dims![SeqLen], _, _, 1>();
+    let m: NamedTensor<dims![Features], 1> = t.mean_dims::<dims![SeqLen], _, _>();
     assert_eq!(m.dim_names(), &["Features"]);
     assert_eq!(m.shape().to_vec(), [4]);
     let val: f32 = m.inner.mean().into_scalar();
@@ -414,7 +414,7 @@ fn mean_multi_dim_partial() {
         ),
         &dev,
     ));
-    let m: NamedTensor<dims![Features], 1> = t.mean_dims::<dims![Batch, SeqLen], _, _, 1>();
+    let m: NamedTensor<dims![Features], 1> = t.mean_dims::<dims![Batch, SeqLen], _, _>();
     assert_eq!(m.dim_names(), &["Features"]);
     assert_eq!(m.shape().to_vec(), [4]);
     // mean over Batch and SeqLen for each of the 4 features

@@ -26,7 +26,7 @@ Dimension names are zero-sized marker types. The compiler rejects mismatched dim
 
 ```rust
 use burn::tensor::{Shape, Tensor};
-use named_tensor::typed::{matmul, sum_dims, NamedTensor, ScalarTensor};
+use named_tensor::typed::{matmul, NamedTensor, ScalarTensor};
 use named_tensor::{dim, dims, s};
 
 dim!(Batch, SeqLen, Hidden, Vocab);
@@ -58,7 +58,7 @@ let first: NamedTensor<dims![SeqLen, Vocab], 2> =
 
 // Reduce over named dims: the summed dims leave the type, the rest stays
 let summed: NamedTensor<dims![Batch, Vocab], 2> =
-    sum_dims::<dims![SeqLen], _, _, _, _, _>(out.clone());
+    out.clone().sum_dims::<dims![SeqLen], _, _>();
 
 // Reduce over every dim: nothing to name, so no turbofish, and the result is rank 0
 let total: ScalarTensor = out.clone().sum();
@@ -129,8 +129,8 @@ does.
 | **Import** | `use named_tensor::typed::*;` | `use named_tensor::untyped::*;`; also re-exported at the crate root for `use named_tensor::*;` |
 | **`matmul`** | Contracted dims inferred from the return-type annotation | Contracted dim(s) passed explicitly: `matmul(x, w, "Hidden")` |
 | **`dot`** | Contracts every shared dim name; return type selects `ScalarTensor` or `NamedTensor` | Same rule; surviving rank stated in the annotation: `let s: ScalarTensor = dot(u, v)`, `let o: NamedTensor<2> = dot(a, b)` |
-| **`sum_dims`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `sum_dims::<dims![SeqLen], _, _, _, _, _>(t)` | Explicit string: `sum_dims(t, "SeqLen")` |
-| **`mean_dims`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `t.mean_dims::<dims![SeqLen], _, _, 1>()` | Explicit argument to the method: `t.mean_dims(["SeqLen"])` |
+| **`sum_dims`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `t.sum_dims::<dims![SeqLen], _, _>()` | Explicit string: `sum_dims(t, "SeqLen")` |
+| **`mean_dims`** | Reduced dims named in the turbofish, output list computed by `RemoveAll`: `t.mean_dims::<dims![SeqLen], _, _>()` | Explicit argument to the method: `t.mean_dims(["SeqLen"])` |
 | **`sum`, `mean`, `max`, `min`, `prod`** | Every dim at once, nothing to annotate: `sum(t)` / `t.sum()` gives a `ScalarTensor` | Every dim at once: `sum(t)` / `t.sum()` gives `NamedTensor<0>` |
 | **`squeeze`** | Dims to drop named explicitly: `t.squeeze::<dims![Batch], _, _, 2>()`, or one at a time with `t.squeeze_dim(Batch)` | Drops all size-1 dims: `t.squeeze::<2>()`, or one by name: `t.squeeze_dim("Batch")` |
 | **`slice`** | Spec dims compile-checked: `t.slice(s![SeqLen => 5..10])` | String keys, runtime-checked: `t.slice(s!["SeqLen" => 5..10])` |
@@ -262,7 +262,7 @@ pub trait ReplaceFirst<Old, New, Idx> { type Output; }
 Swaps one dim marker for another in the type-level list. The `rename` function uses this: it changes the type but emits zero machine code:
 
 ```rust
-let s: NamedTensor<dims![Features], 1> = sum_dims(...);
+let s: NamedTensor<dims![Features], 1> = t.sum_dims::<dims![SeqLen], _, _>();
 let h: NamedTensor<dims![Hidden], 1> = rename::<Features, Hidden, _, _, _, 1>(s);
 // No runtime work, just a type change.
 ```
@@ -337,7 +337,7 @@ let t: NamedTensor<dims![M, N], 2> = ...;
 
 // ERROR: cannot remove dim `K`: it is not present in the dimension list
 // (the `Ks` argument is a dim list, not a single dim)
-let s = sum_dims::<dims![K], _, _, _, _, _>(t);
+let s = t.sum_dims::<dims![K], _, _>();
 ```
 
 ### Slicing by a dim the tensor doesn't have
@@ -375,7 +375,7 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 | `t + 1.0` / `-` / `*` / `/` | `E: ElementConversion` | Element-wise against a scalar. Total: no name alignment, no runtime check, output dims unchanged. Any of burn's scalar types converts to the tensor's dtype |
 | `matmul(lhs, rhs)` | `SL: NameList`, `SR: NameList`, `Ret: IntoNamedResult` | Shared dims not in output are contracted; shared dims in output are batched. Supports multi-dim contraction and a `ScalarTensor` return for full contraction |
 | `dot(a, b)` | `SL: Exclusive<SR, Out>`, `SR: Exclusive<SL, Out>` | All shared dims are contracted; result driven by return type (`ScalarTensor` or `NamedTensor`) |
-| `sum_dims(t)` | `S: RemoveAll<Ks, Output=Out>` | The reduced dims must all exist; output type has them removed. Shared by `mean_dims`, `max_dims`, `min_dims`, `prod_dims` |
+| `t.sum_dims::<Ks>()` | `S: RemoveAll<Ks, Output=Out>` | The reduced dims must all exist; output type has them removed, so it is computed rather than named. Shared by `mean_dims`, `max_dims`, `min_dims`, `prod_dims` |
 | `sum(t)` / `t.sum()` | `S: RemoveAll<S, Output=DNil>` | Reduces every dim, giving a `ScalarTensor`. Shared by `mean`, `max`, `min`, `prod` |
 | `rename(t)` | `S: Contains<Old>`, `S: ReplaceFirst<Old, New, Output=Out>` | Old dim must exist; output type has it swapped |
 | `align_to(t)` | `S: Subset<Out>` | Every dim of `t` must be in the target `Out`; extra target dims become size-1 (named `unsqueeze` + `permute`) |
