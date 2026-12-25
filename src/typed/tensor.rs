@@ -599,6 +599,36 @@ impl_op!(Sub, sub, -);
 impl_op!(Mul, mul, *);
 impl_op!(Div, div, /);
 
+// Scalar operands: `t + 1.0`, `t - 1.0`, `t * 2.0`, `t / 2.0`. A scalar carries no
+// dims, so there is nothing to align and nothing to check: the dim list passes
+// through untouched and these impls are total, unlike the tensor-tensor
+// operators above. One generic `E` covers the whole burn scalar set (`f32`,
+// `f64`, `i32`, `i64`, `u32`, `u64`) and anything else convertible, matching
+// burn's own `Mul<E> for Tensor<D, K>`; `E` cannot become a `NamedTensor`, so it
+// cannot collide with the tensor-tensor impl above.
+macro_rules! impl_scalar_op {
+    ($trait:ident, $method:ident, $burn:ident) => {
+        impl<S, const D: usize, E: burn::tensor::ElementConversion> $trait<E>
+            for NamedTensor<S, D>
+        {
+            type Output = Self;
+
+            fn $method(self, rhs: E) -> Self::Output {
+                NamedTensor {
+                    inner: self.inner.$burn(rhs),
+                    names: self.names,
+                    _s: PhantomData,
+                }
+            }
+        }
+    };
+}
+
+impl_scalar_op!(Add, add, add_scalar);
+impl_scalar_op!(Sub, sub, sub_scalar);
+impl_scalar_op!(Mul, mul, mul_scalar);
+impl_scalar_op!(Div, div, div_scalar);
+
 impl<S, const D: usize> Neg for NamedTensor<S, D> {
     type Output = Self;
 

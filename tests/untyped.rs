@@ -1191,3 +1191,26 @@ fn try_to_named_permutes_to_the_target_order() {
         true,
     );
 }
+
+#[test]
+fn scalar_operators_keep_names() {
+    let dev = dev();
+    let a: NamedTensor<2> = NamedTensor::from_parts(
+        ["M".to_string(), "N".to_string()],
+        Tensor::ones(Shape::new([2usize, 3]), &dev),
+    );
+
+    let outs = [
+        a.clone() + 1.0,
+        a.clone() - 1.0,
+        a.clone() * 2.0,
+        a.clone() / 2.0,
+    ];
+    for out in outs {
+        assert_eq!(out.names, ["M", "N"]);
+        assert_eq!(out.inner.shape(), Shape::new([2, 3]));
+    }
+
+    let mean: f32 = (a * 4i32).inner.mean().into_scalar();
+    assert!((mean - 4.0).abs() < 1e-6, "expected mean 4.0, got {mean}");
+}

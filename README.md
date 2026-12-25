@@ -136,7 +136,7 @@ does.
 | **`slice`** | Spec dims compile-checked: `t.slice(s![SeqLen => 5..10])` | String keys, runtime-checked: `t.slice(s!["SeqLen" => 5..10])` |
 | **`isel_by`** | Output dim list computed by `Remove`: `t.isel_by(SeqLen, -1)` | Output rank annotated: `let r: NamedTensor<2> = t.isel_by("SeqLen", -1)` |
 
-Element-wise arithmetic has three entry points in the typed module, trading
+Element-wise arithmetic has four entry points in the typed module, trading
 annotation cost against how much the compiler can prove:
 
 | Form | Dims checked |
@@ -144,6 +144,7 @@ annotation cost against how much the compiler can prove:
 | `t.add(rhs)` / `.sub()` / `.mul()` / `.div()` | rhs dims must be a subset of `t`'s dims, **at compile time** (`Subset`) |
 | `t + rhs` (and `-`, `*`, `/`) | same rule, **at runtime**: panics naming the offending dim and the output list to write |
 | `add(lhs, rhs)` (free function) | output must contain both inputs' dims, at compile time |
+| `t * 2.0` (and `+`, `-`, `/` with a scalar) | nothing to check: a scalar has no dims, so the dim list passes through untouched |
 
 Operators and methods differ only in *when* the subset relation is proved. Both
 align the rhs into the lhs dim list by name, and both use the lhs dim list as
@@ -159,6 +160,11 @@ sides.
 The free-function check is containment, not an exact union: an annotated output
 is also allowed to introduce a dim that appears in neither input, which then
 becomes a size-1 axis rather than an error.
+
+Scalar operands are the exception to all of the above: `t * 2.0` has no rhs dims to
+align, so it is the one operator form with no witness, no runtime check and no
+possible panic. The scalar type is generic over burn's `ElementConversion`, so
+`f32`, `f64`, `i32`, `i64`, `u32` and `u64` all work against any tensor dtype.
 
 ## How the type-level machinery works
 
@@ -366,6 +372,7 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 | `add(lhs, rhs)` | `Out: IsUnionOf<SL, SR>` | Output dims must be the union of both inputs |
 | `t.add(rhs)` | `SR: Subset<S>` | rhs dims must all be in `t`'s dims; output keeps `S` |
 | `lhs + rhs` | (runtime) | Same rule as `t.add(rhs)`, checked at runtime: panics on a rhs-only dim |
+| `t + 1.0` / `-` / `*` / `/` | `E: ElementConversion` | Element-wise against a scalar. Total: no name alignment, no runtime check, output dims unchanged. Any of burn's scalar types converts to the tensor's dtype |
 | `matmul(lhs, rhs)` | `SL: NameList`, `SR: NameList`, `Ret: IntoNamedResult` | Shared dims not in output are contracted; shared dims in output are batched. Supports multi-dim contraction and a `ScalarTensor` return for full contraction |
 | `dot(a, b)` | `SL: Exclusive<SR, Out>`, `SR: Exclusive<SL, Out>` | All shared dims are contracted; result driven by return type (`ScalarTensor` or `NamedTensor`) |
 | `sum_dims(t)` | `S: RemoveAll<Ks, Output=Out>` | The reduced dims must all exist; output type has them removed. Shared by `mean_dims`, `max_dims`, `min_dims`, `prod_dims` |

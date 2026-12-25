@@ -529,6 +529,28 @@ impl_op!(Sub, sub, -);
 impl_op!(Mul, mul, *);
 impl_op!(Div, div, /);
 
+// Scalar operands, as in the typed module: a scalar has no dims, so there is
+// nothing to align and nothing to check, and the names pass through untouched.
+macro_rules! impl_scalar_op {
+    ($trait:ident, $method:ident, $burn:ident) => {
+        impl<const D: usize, E: burn::tensor::ElementConversion> $trait<E> for NamedTensor<D> {
+            type Output = Self;
+
+            fn $method(self, rhs: E) -> Self::Output {
+                NamedTensor {
+                    inner: self.inner.$burn(rhs),
+                    names: self.names,
+                }
+            }
+        }
+    };
+}
+
+impl_scalar_op!(Add, add, add_scalar);
+impl_scalar_op!(Sub, sub, sub_scalar);
+impl_scalar_op!(Mul, mul, mul_scalar);
+impl_scalar_op!(Div, div, div_scalar);
+
 impl<const D: usize> Neg for NamedTensor<D> {
     type Output = Self;
 

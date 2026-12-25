@@ -605,6 +605,60 @@ fn div_operator_broadcast() {
 }
 
 #[test]
+fn scalar_operators_keep_dims() {
+    let dev = dev();
+    let a: NamedTensor<dims![M, N], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 3]), &dev));
+
+    let outs = [
+        a.clone() + 1.0,
+        a.clone() - 1.0,
+        a.clone() * 2.0,
+        a.clone() / 2.0,
+    ];
+    for out in outs {
+        assert_eq!(out.dim_names(), &["M", "N"]);
+        assert_eq!(out.inner.shape(), Shape::new([2, 3]));
+    }
+
+    let mean: f32 = (a.clone() + 1.0).inner.mean().into_scalar();
+    assert!((mean - 2.0).abs() < 1e-6, "expected mean 2.0, got {mean}");
+    let mean: f32 = (a * 4.0).inner.mean().into_scalar();
+    assert!((mean - 4.0).abs() < 1e-6, "expected mean 4.0, got {mean}");
+}
+
+#[test]
+fn scalar_operator_takes_any_element_type() {
+    let dev = dev();
+    let a: NamedTensor<dims![M], 1> = NamedTensor::new(Tensor::ones(Shape::new([4usize]), &dev));
+
+    let mean = |t: NamedTensor<dims![M], 1>| -> f32 {
+        let m: f32 = t.inner.mean().into_scalar();
+        m
+    };
+    assert!((mean(a.clone() * 2.0f32) - 2.0).abs() < 1e-6);
+    assert!((mean(a.clone() * 3.0f64) - 3.0).abs() < 1e-6);
+    assert!((mean(a.clone() * 5i32) - 5.0).abs() < 1e-6);
+    assert!((mean(a.clone() / 2u32) - 0.5).abs() < 1e-6);
+    // An untyped literal falls back to i32 / f64 and still converts.
+    assert!((mean(a.clone() * 2) - 2.0).abs() < 1e-6);
+    assert!((mean(a + 0.5) - 1.5).abs() < 1e-6);
+}
+
+#[test]
+fn scalar_operator_still_resolves_tensor_operand() {
+    let dev = dev();
+    let a: NamedTensor<dims![M], 1> =
+        NamedTensor::new(Tensor::ones(Shape::new([3usize]), &dev) * 2.0);
+    let b: NamedTensor<dims![M], 1> = NamedTensor::new(Tensor::ones(Shape::new([3usize]), &dev));
+    // Both impls are live: the rhs type decides, and the result is the same dims.
+    let sum = a * b;
+    assert_eq!(sum.dim_names(), &["M"]);
+    let mean: f32 = sum.inner.mean().into_scalar();
+    assert!((mean - 2.0).abs() < 1e-6, "expected mean 2.0, got {mean}");
+}
+
+#[test]
 fn untyped_roundtrip() {
     let dev = dev();
     let a: NamedTensor<dims![M, N], 2> =
