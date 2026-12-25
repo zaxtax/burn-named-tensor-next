@@ -7,7 +7,9 @@ use named_tensor::typed::{
 };
 use named_tensor::{dim, dims, s};
 
-dim!(Batch, M, K, K2, N, Features, SeqLen, Hidden, Classes, Layer, H);
+dim!(
+    Batch, M, K, K2, N, Features, SeqLen, Hidden, Classes, Layer, H
+);
 
 fn dev() -> burn::prelude::Device {
     Default::default()
@@ -1054,10 +1056,9 @@ fn align_to_rank1() {
     let out: NamedTensor<dims![K, M], 2> = align_to(t);
     assert_eq!(out.dim_names(), &["K", "M"]);
     assert_eq!(out.shape().to_vec(), [1, 3]);
-    out.inner.into_data().assert_eq(
-        &TensorData::new(vec![1.0f32, 2.0, 3.0], [1usize, 3]),
-        true,
-    );
+    out.inner
+        .into_data()
+        .assert_eq(&TensorData::new(vec![1.0f32, 2.0, 3.0], [1usize, 3]), true);
 }
 
 #[test]
@@ -1182,9 +1183,18 @@ fn operator_panics_on_rhs_only_dim() {
         NamedTensor::new(Tensor::ones(Shape::new([5usize, 7]), &dev));
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a + b));
     let msg = *res.unwrap_err().downcast::<String>().unwrap();
-    assert!(msg.contains("rhs dims [\"K\"] are not present in lhs dims"), "got: {msg}");
-    assert!(msg.contains("`.add()`"), "panic should point at the checked method: {msg}");
-    assert!(msg.contains("`dims![M, N, K]`"), "panic should name the output to write: {msg}");
+    assert!(
+        msg.contains("rhs dims [\"K\"] are not present in lhs dims"),
+        "got: {msg}"
+    );
+    assert!(
+        msg.contains("`.add()`"),
+        "panic should point at the checked method: {msg}"
+    );
+    assert!(
+        msg.contains("`dims![M, N, K]`"),
+        "panic should name the output to write: {msg}"
+    );
 }
 
 #[test]
@@ -1192,12 +1202,14 @@ fn operator_panic_names_the_incompatible_dim() {
     let dev = dev();
     let a: NamedTensor<dims![M, N], 2> =
         NamedTensor::new(Tensor::ones(Shape::new([2usize, 5]), &dev));
-    let b: NamedTensor<dims![M], 1> =
-        NamedTensor::new(Tensor::ones(Shape::new([3usize]), &dev));
+    let b: NamedTensor<dims![M], 1> = NamedTensor::new(Tensor::ones(Shape::new([3usize]), &dev));
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a + b));
     let msg = *res.unwrap_err().downcast::<String>().unwrap();
     // reports the dim name and both sizes, not burn's positional `dimension '0'`
-    assert!(msg.contains("dim `M` has incompatible sizes (lhs 2, rhs 3)"), "got: {msg}");
+    assert!(
+        msg.contains("dim `M` has incompatible sizes (lhs 2, rhs 3)"),
+        "got: {msg}"
+    );
 }
 
 #[test]

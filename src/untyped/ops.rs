@@ -15,10 +15,7 @@ pub(crate) fn perm_of(from: &[String], to: &[String]) -> Vec<usize> {
     to.iter().map(|n| axis_of(from, n)).collect()
 }
 
-pub(crate) fn permute_by<const D: usize>(
-    t: Tensor<D>,
-    perm: &[usize],
-) -> Tensor<D> {
+pub(crate) fn permute_by<const D: usize>(t: Tensor<D>, perm: &[usize]) -> Tensor<D> {
     if perm.iter().enumerate().all(|(i, &p)| i == p) {
         return t;
     }
@@ -337,10 +334,7 @@ pub fn argmax<const D: usize, const D_OUT: usize>(
 }
 
 /// Permute dims to `new_order`.
-pub fn permute<const D: usize>(
-    t: NamedTensor<D>,
-    new_order: [&str; D],
-) -> NamedTensor<D> {
+pub fn permute<const D: usize>(t: NamedTensor<D>, new_order: [&str; D]) -> NamedTensor<D> {
     let from = t.names.to_vec();
     let to: Vec<String> = new_order.iter().map(|s| s.to_string()).collect();
     let fs: HashSet<&str> = from.iter().map(String::as_str).collect();
@@ -413,11 +407,7 @@ pub fn align_as<const D: usize, const DR: usize>(
 }
 
 /// Rename dim `old` to `new`.
-pub fn rename<const D: usize>(
-    mut t: NamedTensor<D>,
-    old: &str,
-    new: &str,
-) -> NamedTensor<D> {
+pub fn rename<const D: usize>(mut t: NamedTensor<D>, old: &str, new: &str) -> NamedTensor<D> {
     let axis = axis_of(&t.names, old);
     t.names[axis] = new.to_string();
     t
@@ -430,10 +420,7 @@ pub fn rename<const D: usize>(
 ///
 /// Panics if `tensors` is empty, if a tensor is missing a dim, or if any
 /// non-concat dim has mismatched sizes across inputs.
-pub fn concat<const D: usize>(
-    tensors: Vec<NamedTensor<D>>,
-    dim: &str,
-) -> NamedTensor<D> {
+pub fn concat<const D: usize>(tensors: Vec<NamedTensor<D>>, dim: &str) -> NamedTensor<D> {
     let target = tensors[0].names.clone();
     let axis = axis_of(&target, dim);
     let inners: Vec<Tensor<D>> = tensors

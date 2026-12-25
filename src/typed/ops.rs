@@ -383,9 +383,7 @@ where
 }
 
 /// Permute dims to a new order. `Out` must be a permutation of `S`.
-pub fn permute<Out, S, FIdx, BIdx, const D: usize>(
-    t: NamedTensor<S, D>,
-) -> NamedTensor<Out, D>
+pub fn permute<Out, S, FIdx, BIdx, const D: usize>(t: NamedTensor<S, D>) -> NamedTensor<Out, D>
 where
     S: Subset<Out, FIdx> + NameList + Rank,
     Out: Subset<S, BIdx> + NameList + Rank,
@@ -481,9 +479,7 @@ where
 }
 
 /// Rename dim `Old` to `New`, zero cost.
-pub fn rename<Old, New, Out, S, Idx, const D: usize>(
-    t: NamedTensor<S, D>,
-) -> NamedTensor<Out, D>
+pub fn rename<Old, New, Out, S, Idx, const D: usize>(t: NamedTensor<S, D>) -> NamedTensor<Out, D>
 where
     S: Contains<Old, Idx> + ReplaceFirst<Old, New, Idx, Output = Out>,
     Out: NameList + Rank,

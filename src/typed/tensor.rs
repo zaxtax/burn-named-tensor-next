@@ -59,11 +59,7 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     }
 
     /// Build from a flat `Vec` of elements and a shape.
-    pub fn from_floats<E: Element>(
-        data: Vec<E>,
-        shape: impl Into<Shape>,
-        device: &Device,
-    ) -> Self {
+    pub fn from_floats<E: Element>(data: Vec<E>, shape: impl Into<Shape>, device: &Device) -> Self {
         Self::new(Tensor::from_data(TensorData::new(data, shape), device))
     }
 

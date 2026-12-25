@@ -220,10 +220,7 @@ pub(crate) fn is_identity(perm: &[usize]) -> bool {
     perm.iter().enumerate().all(|(i, &p)| i == p)
 }
 
-pub(crate) fn permute_if_needed<const D: usize>(
-    t: Tensor<D>,
-    perm: &[usize],
-) -> Tensor<D> {
+pub(crate) fn permute_if_needed<const D: usize>(t: Tensor<D>, perm: &[usize]) -> Tensor<D> {
     if is_identity(perm) {
         return t;
     }

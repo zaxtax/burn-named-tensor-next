@@ -32,7 +32,10 @@ impl<const D: usize> NamedTensor<D> {
         shape: impl Into<Shape>,
         device: &Device,
     ) -> Self {
-        Self::new(names, Tensor::from_data(TensorData::new(data, shape), device))
+        Self::new(
+            names,
+            Tensor::from_data(TensorData::new(data, shape), device),
+        )
     }
 
     pub fn into_inner(self) -> Tensor<D> {

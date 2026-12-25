@@ -63,8 +63,7 @@ fn add_rank2_rank1_broadcast() {
             &dev,
         ),
     );
-    let bias =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([0.1f32, 0.2, 0.3, 0.4, 0.5], &dev));
+    let bias = NamedTensor::<1>::new(["N"], Tensor::from_data([0.1f32, 0.2, 0.3, 0.4, 0.5], &dev));
     let out: NamedTensor<2> = untyped::add(mat, bias);
     assert_eq!(out.names(), &["N".to_string(), "M".to_string()]);
     assert_eq!(out.shape().to_vec(), [5, 3]);
@@ -86,8 +85,7 @@ fn add_disjoint_dims() {
 #[test]
 fn add_commuted_order() {
     let dev = dev();
-    let bias =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([1.0f32, 1.0, 1.0, 1.0, 1.0], &dev));
+    let bias = NamedTensor::<1>::new(["N"], Tensor::from_data([1.0f32, 1.0, 1.0, 1.0, 1.0], &dev));
     let mat = NamedTensor::<2>::new(
         ["M", "N"],
         Tensor::ones(Shape::new([3usize, 5]), &dev) * 2.0,
@@ -346,8 +344,7 @@ fn sum_and_rename() {
 fn add_operator_broadcast() {
     let dev = dev();
     let mat = NamedTensor::<2>::new(["M", "N"], Tensor::ones(Shape::new([3usize, 5]), &dev));
-    let bias =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([1.0f32, 2.0, 3.0, 4.0, 5.0], &dev));
+    let bias = NamedTensor::<1>::new(["N"], Tensor::from_data([1.0f32, 2.0, 3.0, 4.0, 5.0], &dev));
     let out = mat + bias;
     assert_eq!(out.names(), &["M".to_string(), "N".to_string()]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
@@ -409,8 +406,7 @@ fn sub_broadcast() {
         ["M", "N"],
         Tensor::ones(Shape::new([3usize, 5]), &dev) * 10.0,
     );
-    let bias =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([1.0f32, 2.0, 3.0, 4.0, 5.0], &dev));
+    let bias = NamedTensor::<1>::new(["N"], Tensor::from_data([1.0f32, 2.0, 3.0, 4.0, 5.0], &dev));
     let out: NamedTensor<2> = untyped::sub(mat, bias);
     assert_eq!(out.shape().to_vec(), [5, 3]);
 }
@@ -422,8 +418,7 @@ fn sub_operator_broadcast() {
         ["M", "N"],
         Tensor::ones(Shape::new([3usize, 5]), &dev) * 10.0,
     );
-    let bias =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([1.0f32, 2.0, 3.0, 4.0, 5.0], &dev));
+    let bias = NamedTensor::<1>::new(["N"], Tensor::from_data([1.0f32, 2.0, 3.0, 4.0, 5.0], &dev));
     let out = mat - bias;
     assert_eq!(out.names(), &["M".to_string(), "N".to_string()]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
@@ -470,8 +465,7 @@ fn mul_broadcast() {
         ["M", "N"],
         Tensor::ones(Shape::new([3usize, 5]), &dev) * 4.0,
     );
-    let scale =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([2.0f32, 2.0, 2.0, 2.0, 2.0], &dev));
+    let scale = NamedTensor::<1>::new(["N"], Tensor::from_data([2.0f32, 2.0, 2.0, 2.0, 2.0], &dev));
     let out: NamedTensor<2> = untyped::mul(mat, scale);
     let mean: f32 = out.inner.mean().into_scalar();
     assert!((mean - 8.0).abs() < 1e-4, "expected mean 8.0, got {mean}");
@@ -484,8 +478,7 @@ fn mul_operator_broadcast() {
         ["M", "N"],
         Tensor::ones(Shape::new([3usize, 5]), &dev) * 4.0,
     );
-    let scale =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([2.0f32, 2.0, 2.0, 2.0, 2.0], &dev));
+    let scale = NamedTensor::<1>::new(["N"], Tensor::from_data([2.0f32, 2.0, 2.0, 2.0, 2.0], &dev));
     let out = mat * scale;
     assert_eq!(out.names(), &["M".to_string(), "N".to_string()]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
@@ -534,8 +527,7 @@ fn div_broadcast() {
         ["M", "N"],
         Tensor::ones(Shape::new([3usize, 5]), &dev) * 10.0,
     );
-    let scale =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([2.0f32, 2.0, 2.0, 2.0, 2.0], &dev));
+    let scale = NamedTensor::<1>::new(["N"], Tensor::from_data([2.0f32, 2.0, 2.0, 2.0, 2.0], &dev));
     let out: NamedTensor<2> = untyped::div(mat, scale);
     let mean: f32 = out.inner.mean().into_scalar();
     assert!((mean - 5.0).abs() < 1e-4, "expected mean 5.0, got {mean}");
@@ -612,8 +604,7 @@ fn div_operator_broadcast() {
         ["M", "N"],
         Tensor::ones(Shape::new([3usize, 5]), &dev) * 10.0,
     );
-    let scale =
-        NamedTensor::<1>::new(["N"], Tensor::from_data([2.0f32, 2.0, 2.0, 2.0, 2.0], &dev));
+    let scale = NamedTensor::<1>::new(["N"], Tensor::from_data([2.0f32, 2.0, 2.0, 2.0, 2.0], &dev));
     let out = mat / scale;
     assert_eq!(out.names(), &["M".to_string(), "N".to_string()]);
     assert_eq!(out.shape().to_vec(), [3, 5]);
@@ -977,10 +968,7 @@ fn align_as_method_form() {
 #[should_panic(expected = "not in target")]
 fn align_to_panics_on_missing_dim() {
     let dev = dev();
-    let t = NamedTensor::<2>::new(
-        ["M", "N"],
-        Tensor::ones(Shape::new([2usize, 3]), &dev),
-    );
+    let t = NamedTensor::<2>::new(["M", "N"], Tensor::ones(Shape::new([2usize, 3]), &dev));
     // `M` is missing from the target
     let _: NamedTensor<2> = untyped::align_to(t, ["N", "K"]);
 }
@@ -1084,10 +1072,9 @@ fn align_to_rank1() {
     let out: NamedTensor<2> = untyped::align_to(t, ["K", "M"]);
     assert_eq!(out.names(), &["K".to_string(), "M".to_string()]);
     assert_eq!(out.shape().to_vec(), [1, 3]);
-    out.inner.into_data().assert_eq(
-        &TensorData::new(vec![1.0f32, 2.0, 3.0], [1usize, 3]),
-        true,
-    );
+    out.inner
+        .into_data()
+        .assert_eq(&TensorData::new(vec![1.0f32, 2.0, 3.0], [1usize, 3]), true);
 }
 
 #[test]
