@@ -263,9 +263,23 @@ Swaps one dim marker for another in the type-level list. The `rename` function u
 
 ```rust
 let s: NamedTensor<dims![Features], 1> = t.sum_dims::<dims![SeqLen], _, _>();
-let h: NamedTensor<dims![Hidden], 1> = rename::<Features, Hidden, _, _, _, 1>(s);
-// No runtime work, just a type change.
+let h: NamedTensor<dims![Hidden], 1> = s.rename::<Features, Hidden, _>();
+// No runtime work, just a type change. The new list is computed, so the
+// method takes the two dim names and nothing else.
 ```
+
+The right-anchored sibling needs neither an index nor a `Contains` bound:
+
+```rust
+pub trait ReplaceLast<New> { type Output: NameList + Rank; }
+```
+
+Its impls are told apart by the *tail's* constructor (`DNil` or `DCons`) instead
+of the head, so the index trick from §3 is not needed and the call takes one
+generic argument: `x.rename_last::<Features>()`. That is the end of a list a
+positional API (a stock module, a `reshape`) points at, so it is what names the
+result of one. It also resolves when a dim appears twice, where `ReplaceFirst`
+has two applicable impls and the call is ambiguous.
 
 ### 7. `SliceSpec`: slice specs as type-level lists
 
@@ -377,7 +391,8 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 | `dot(a, b)` | `SL: Exclusive<SR, Out>`, `SR: Exclusive<SL, Out>` | All shared dims are contracted; result driven by return type (`ScalarTensor` or `NamedTensor`) |
 | `t.sum_dims::<Ks>()` | `S: RemoveAll<Ks, Output=Out>` | The reduced dims must all exist; output type has them removed, so it is computed rather than named. Shared by `mean_dims`, `max_dims`, `min_dims`, `prod_dims` |
 | `sum(t)` / `t.sum()` | `S: RemoveAll<S, Output=DNil>` | Reduces every dim, giving a `ScalarTensor`. Shared by `mean`, `max`, `min`, `prod` |
-| `rename(t)` | `S: Contains<Old>`, `S: ReplaceFirst<Old, New, Output=Out>` | Old dim must exist; output type has it swapped |
+| `t.rename::<Old, New>()` | `S: Contains<Old>`, `S: ReplaceFirst<Old, New, Output=Out>` | Old dim must exist; output type has it swapped in place, so the new list is computed |
+| `t.rename_last::<New>()` | `S: ReplaceLast<New, Output=Out>` | Swaps the last dim, with no index argument and no `Contains` check; the only rename that resolves when a dim appears twice |
 | `t.map_inner(f)` | `f: Tensor<D> -> Tensor<D>` | Runs `f` on the numbers and keeps the dim list: the seam for a stock `burn` module. That the axes did not move is the caller's claim |
 | `t.sizes()` | (none) | Axis lengths in order, `[usize; D]`, the named `shape().to_vec()` |
 | `t.to_data()` / `t.into_data()` | (none) | burn's `TensorData`, borrowed or consumed |

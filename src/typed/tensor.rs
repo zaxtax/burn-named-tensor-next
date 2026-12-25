@@ -373,6 +373,34 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
         super::ops::align_to::<Out, S, Idx, D, D_OUT>(self)
     }
 
+    /// Rename dim `Old` to `New`, zero cost. The new dim list is computed
+    /// (`ReplaceFirst`), so the caller only names the two dims:
+    /// `x.rename::<SeqLen, Queries, _>()`. An expected type checks the result.
+    pub fn rename<Old, New, Idx>(self) -> NamedTensor<<S as ReplaceFirst<Old, New, Idx>>::Output, D>
+    where
+        Old: DimName,
+        New: DimName,
+        S: Contains<Old, Idx> + ReplaceFirst<Old, New, Idx>,
+        <S as ReplaceFirst<Old, New, Idx>>::Output: NameList + Rank,
+    {
+        super::ops::rename::<Old, New, <S as ReplaceFirst<Old, New, Idx>>::Output, S, Idx, D>(self)
+    }
+
+    /// Rename the last dim to `New`, zero cost: `x.rename_last::<Keys>()`.
+    ///
+    /// The right-end sibling of [`rename`](Self::rename), for the one axis a
+    /// positional caller (a stock module, a `reshape`) can name, and the one place a
+    /// dim can be replaced without an index argument. Unlike `rename` it is also
+    /// well defined when a dim appears twice, since the last occurrence is the one
+    /// meant.
+    pub fn rename_last<New>(self) -> NamedTensor<<S as ReplaceLast<New>>::Output, D>
+    where
+        New: DimName,
+        S: ReplaceLast<New>,
+    {
+        NamedTensor::new(self.inner)
+    }
+
     /// Align to the dim list of `other`, permuting axes and adding size-1 dims
     /// for any of `other`'s dims not present in `self`. `other` is borrowed only
     /// for its type.

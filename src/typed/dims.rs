@@ -206,6 +206,33 @@ where
     type Output = DCons<H, <T as ReplaceFirst<Old, New, I>>::Output>;
 }
 
+/// `Self` with its last dim replaced by `New`: the same rename as [`ReplaceFirst`],
+/// anchored at the right end.
+///
+/// Where [`ReplaceFirst`] needs an index witness, this one does not, because the
+/// two impls are told apart by the *tail's* constructor (`DNil` or `DCons`) rather
+/// than by the head, so coherence is satisfied without the frunk trick. That is also
+/// why a dim that appears twice is no problem here: the last occurrence is decided,
+/// whereas `ReplaceFirst` has two applicable impls and cannot be resolved at all.
+#[diagnostic::on_unimplemented(
+    message = "dimension list `{Self}` has no last dim to rename",
+    note = "`rename_last` needs a non-empty dim list; a `ScalarTensor` has none"
+)]
+pub trait ReplaceLast<New> {
+    type Output: NameList + Rank;
+}
+impl<H: DimName, New: DimName> ReplaceLast<New> for DCons<H, DNil> {
+    type Output = DCons<New, DNil>;
+}
+impl<H, T, TN, New> ReplaceLast<New> for DCons<H, DCons<T, TN>>
+where
+    H: DimName,
+    New: DimName,
+    DCons<T, TN>: ReplaceLast<New>,
+{
+    type Output = DCons<H, <DCons<T, TN> as ReplaceLast<New>>::Output>;
+}
+
 pub(crate) fn find_axis(list: &[&'static str], name: &'static str) -> usize {
     list.iter()
         .position(|&n| n == name)

@@ -360,6 +360,44 @@ fn sum_and_rename() {
 }
 
 #[test]
+fn rename_method_computes_the_output_list() {
+    let dev = dev();
+    let t: NamedTensor<dims![Batch, M, K], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 5, 3]), &dev));
+    let r: NamedTensor<dims![Batch, N, K], 3> = t.clone().rename::<M, N, _>();
+    assert_eq!(r.dim_names(), &["Batch", "N", "K"]);
+    // The computed list is what a following op checks, so a wrong `Out` in the
+    // annotation is an ordinary type error, not a panic.
+    let back: NamedTensor<dims![Batch, M, K], 3> = r.rename::<N, M, _>();
+    assert_eq!(back.dim_names(), &["Batch", "M", "K"]);
+    assert_eq!(back.shape().to_vec(), [2, 5, 3]);
+}
+
+#[test]
+fn rename_last_replaces_only_the_final_dim() {
+    let dev = dev();
+    let t: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 4, 6]), &dev));
+    let r: NamedTensor<dims![Batch, SeqLen, Hidden], 3> = t.clone().rename_last::<Hidden>();
+    assert_eq!(r.dim_names(), &["Batch", "SeqLen", "Hidden"]);
+    let r: NamedTensor<dims![Batch, SeqLen, Features], 3> = t.rename_last::<Features>();
+    assert_eq!(r.dim_names(), &["Batch", "SeqLen", "Features"]);
+    assert_eq!(r.sizes(), [2, 4, 6]);
+}
+
+#[test]
+fn rename_last_handles_a_dim_that_appears_twice() {
+    // `rename` cannot express this: both axes are `Hidden`, so both impls of
+    // `ReplaceFirst` apply and the call is ambiguous. The right end is decided.
+    let dev = dev();
+    let w: NamedTensor<dims![Hidden, Hidden], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([6usize, 4]), &dev));
+    let r: NamedTensor<dims![Hidden, Features], 2> = w.rename_last::<Features>();
+    assert_eq!(r.dim_names(), &["Hidden", "Features"]);
+    assert_eq!(r.sizes(), [6, 4]);
+}
+
+#[test]
 fn map_inner_keeps_every_name() {
     let dev = dev();
     let t: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =

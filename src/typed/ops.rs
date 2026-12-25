@@ -479,6 +479,9 @@ where
 }
 
 /// Rename dim `Old` to `New`, zero cost.
+///
+/// The method [`NamedTensor::rename`] is the usual entry point: it computes the
+/// output list, so only the two dim names are written.
 pub fn rename<Old, New, Out, S, Idx, const D: usize>(t: NamedTensor<S, D>) -> NamedTensor<Out, D>
 where
     S: Contains<Old, Idx> + ReplaceFirst<Old, New, Idx, Output = Out>,
