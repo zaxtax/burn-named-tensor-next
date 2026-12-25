@@ -1,3 +1,6 @@
+// Every annotation here is a dim list; aliasing them away would hide the point.
+#![allow(clippy::type_complexity)]
+
 use burn::tensor::{Shape, Tensor};
 use named_tensor::typed::{NamedTensor, ScalarTensor, matmul, sum_dims};
 use named_tensor::{dim, dims, s};
