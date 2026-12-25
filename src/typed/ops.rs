@@ -91,6 +91,12 @@ def_binop!(div, "divide", /);
 ///   → batch      = Batch (in both inputs and output)
 ///   → output     = dims![Batch, M, N]
 /// ```
+///
+/// The contraction set is derived, never written down, because a dim shared by
+/// both operands and absent from the output can only mean one thing. Stating it
+/// would be redundancy the derivation already forces, and swapping the operands
+/// is harmless: `assemble` permutes the raw result back to the dim list of the
+/// return type, so `matmul(k, q)` and `matmul(q, k)` return the same tensor.
 pub fn matmul<SL, SR, Ret, const DL: usize, const DR: usize>(
     lhs: NamedTensor<SL, DL>,
     rhs: NamedTensor<SR, DR>,
@@ -105,11 +111,50 @@ where
     let rhs_names = SR::names();
     let out_names = Ret::Dims::names();
 
+    // Derived, not given: a shared dim the output drops is contracted.
     let contracted: Vec<&'static str> = lhs_names
         .iter()
         .copied()
         .filter(|n| rhs_names.contains(n) && !out_names.contains(n))
         .collect();
+    contract_impl(lhs, rhs, &contracted)
+}
+
+/// The body of [`matmul`], with `contracted` already derived from the dim lists.
+fn contract_impl<SL, SR, Ret, const DL: usize, const DR: usize>(
+    lhs: NamedTensor<SL, DL>,
+    rhs: NamedTensor<SR, DR>,
+    contracted: &[&'static str],
+) -> Ret
+where
+    Ret: IntoNamedResult,
+    SL: NameList + Rank,
+    SR: NameList + Rank,
+{
+    let lhs_names = SL::names();
+    let rhs_names = SR::names();
+    let out_names = Ret::Dims::names();
+
+    // Everything below matches axes by name, and `find_axis` takes the first
+    // occurrence, so an operand that names one dim twice has no defined answer.
+    // The alternative, a positional rule, is what `burn::nn::Linear` does and is
+    // why a parameter can be applied without naming its axes at all.
+    for names in [&lhs_names, &rhs_names] {
+        for (i, name) in names.iter().enumerate() {
+            assert!(
+                !names[..i].contains(name),
+                "matmul: `{name}` appears twice in {names:?}, so there is no telling \
+                 the two axes apart; give one of them its own name",
+            );
+        }
+    }
+
+    assert!(
+        !contracted.is_empty(),
+        "matmul: no dims to contract between {lhs_names:?} and {rhs_names:?} given output {out_names:?}; \
+         an outer product is what `align_to` already does",
+    );
+
     let batch: Vec<&'static str> = lhs_names
         .iter()
         .copied()
@@ -126,34 +171,25 @@ where
         .filter(|n| !lhs_names.contains(n))
         .collect();
 
-    assert!(
-        !contracted.is_empty(),
-        "matmul: no dims to contract between {:?} and {:?} given output {:?}",
-        lhs_names,
-        rhs_names,
-        out_names,
-    );
-
     for &d in &lhs_names {
         assert!(
             rhs_names.contains(&d) || out_names.contains(&d),
-            "matmul: lhs dim '{d}' is not in rhs or output",
+            "matmul: lhs dim '{d}' is neither in rhs nor kept in the output",
         );
     }
     for &d in &rhs_names {
         assert!(
             lhs_names.contains(&d) || out_names.contains(&d),
-            "matmul: rhs dim '{d}' is not in lhs or output",
+            "matmul: rhs dim '{d}' is neither in lhs nor kept in the output",
         );
     }
     for &d in &out_names {
         assert!(
             lhs_names.contains(&d) || rhs_names.contains(&d),
-            "matmul: output dim '{d}' is not in either input",
+            "matmul: output dim '{d}' is in neither input",
         );
     }
-
-    for &k in &contracted {
+    for &k in contracted {
         let l_size = lhs.inner.shape().to_vec()[find_axis(&lhs_names, k)];
         let r_size = rhs.inner.shape().to_vec()[find_axis(&rhs_names, k)];
         assert_eq!(l_size, r_size, "matmul: contracted dim '{k}' size mismatch");
@@ -165,11 +201,9 @@ where
     }
 
     // lhs → [batch..., m..., contracted...]
-    let lhs_target: Vec<&'static str> =
-        batch.iter().chain(&m).chain(&contracted).copied().collect();
+    let lhs_target: Vec<&'static str> = batch.iter().chain(&m).chain(contracted).copied().collect();
     // rhs → [batch..., contracted..., n...]
-    let rhs_target: Vec<&'static str> =
-        batch.iter().chain(&contracted).chain(&n).copied().collect();
+    let rhs_target: Vec<&'static str> = batch.iter().chain(contracted).chain(&n).copied().collect();
 
     let lhs_p = permute_if_needed(lhs.inner, &build_perm(&lhs_names, &lhs_target));
     let rhs_p = permute_if_needed(rhs.inner, &build_perm(&rhs_names, &rhs_target));

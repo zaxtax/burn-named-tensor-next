@@ -171,6 +171,20 @@ fn matmul_batch_size_mismatch() {
 }
 
 #[test]
+#[should_panic(expected = "`K` appears twice")]
+fn matmul_rejects_a_repeated_dim_in_one_operand() {
+    let dev = dev();
+    // A square weight is where this shows up: `[in, out]` with both extents
+    // equal is one dim written twice, so the name no longer says which copy is
+    // the one being summed away.
+    let lhs: NamedTensor<dims![Batch, M, K], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 3, 4]), &dev));
+    let rhs: NamedTensor<dims![K, K], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([4usize, 4]), &dev));
+    let _: NamedTensor<dims![Batch, M, K], 3> = matmul(lhs, rhs);
+}
+
+#[test]
 fn matmul_3d_k_middle() {
     let dev = dev();
     let lhs: NamedTensor<dims![M, K, Batch], 3> = NamedTensor::new(Tensor::from_data(
