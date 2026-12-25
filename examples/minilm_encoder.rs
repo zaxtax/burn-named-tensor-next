@@ -44,14 +44,14 @@ use burn::module::{Param, ParamId};
 use burn::nn::{Embedding, LayerNorm, LayerNormConfig, Linear};
 use burn::prelude::*;
 use named_tensor::typed::{DimName, NameList, NamedTensor, Rank, dot, matmul, permute};
-use named_tensor::{dim, dims};
+use named_tensor::{dim, dims, s};
 use safetensors::{Dtype, SafeTensors};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 dim!(
-    Batch, BatchB, SeqLen, Hidden, Head, HeadDim, FF, Keys, Queries
+    Batch, BatchB, SeqLen, Hidden, Head, HeadDim, FF, Keys, Queries, Segment
 );
 
 /// `[Batch, SeqLen]`: word ids, the one kind other than float this file names.
@@ -126,7 +126,7 @@ struct EncoderLayer {
 struct MiniLm {
     word: Embedding,
     pos: Embedding,
-    kind: Embedding,
+    segment: Embedding,
     norm: LayerNorm,
     layers: Vec<EncoderLayer>,
 }
@@ -160,7 +160,7 @@ impl MiniLm {
         let model = Self {
             word: embedding_from(&file, "embeddings.word_embeddings", device),
             pos: embedding_from(&file, "embeddings.position_embeddings", device),
-            kind: embedding_from(&file, "embeddings.token_type_embeddings", device),
+            segment: embedding_from(&file, "embeddings.token_type_embeddings", device),
             norm: layer_norm_from(&file, "embeddings.LayerNorm", cfg, device),
             layers,
         };
@@ -192,9 +192,9 @@ impl MiniLm {
         x
     }
 
-    /// Word ids plus learned position and sentence-A type embeddings, the three
-    /// tables MiniLM adds before its first LayerNorm. The word table's leading axis
-    /// is the vocabulary, which never becomes a `DimName`: a lookup gathers over it.
+    /// Word ids plus learned position and segment embeddings, the three tables
+    /// MiniLM adds before its first LayerNorm. The word table's leading axis is the
+    /// vocabulary, which never becomes a `DimName`: a lookup gathers over it.
     fn embed(&self, tokens: Ids) -> Stream {
         let seq = tokens.sizes()[1];
         // The lookup changes both kinds and rank, so the names stop here.
@@ -202,12 +202,12 @@ impl MiniLm {
         let table: NamedTensor<dims![SeqLen, Hidden], 2> = NamedTensor::new(self.pos.weight.val());
         let pos: NamedTensor<dims![SeqLen, Hidden], 2> = table.slice_by(SeqLen, 0..seq);
 
-        // This model feeds sentence A every time, so the type table contributes
-        // its row 0 and the vocabulary axis of that table goes away at the seam.
-        let kind: NamedTensor<dims![Hidden], 1> =
-            NamedTensor::new(self.kind.weight.val().slice(0..1).squeeze());
+        // No pairs here, so every token is segment A.
+        let segments: NamedTensor<dims![Segment, Hidden], 2> =
+            NamedTensor::new(self.segment.weight.val());
+        let segment: NamedTensor<dims![Hidden], 1> = segments.isel(s![Segment => 0]);
 
-        layer_norm(word.add(pos).add(kind), &self.norm)
+        layer_norm(word.add(pos).add(segment), &self.norm)
     }
 }
 
