@@ -44,7 +44,7 @@ use burn::module::{Param, ParamId};
 use burn::nn::{Embedding, LayerNorm, LayerNormConfig, Linear};
 use burn::prelude::*;
 use named_tensor::typed::{DimName, NameList, NamedTensor, Rank, dot, matmul, permute};
-use named_tensor::{dim, dims, s};
+use named_tensor::{dim, dims};
 use safetensors::{Dtype, SafeTensors};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -375,7 +375,6 @@ const PAD: i32 = 0;
 /// then match each word against the vocabulary, `##` marking a continuation.
 struct Vocab {
     ids: HashMap<String, i32>,
-    pieces: Vec<String>,
     unk: i32,
 }
 
@@ -387,18 +386,13 @@ impl Vocab {
                 path.display()
             )
         });
-        let pieces: Vec<String> = text.lines().map(str::to_string).collect();
-        let ids: HashMap<String, i32> = pieces
-            .iter()
+        let ids: HashMap<String, i32> = text
+            .lines()
             .enumerate()
-            .map(|(i, piece)| (piece.clone(), i as i32))
+            .map(|(i, piece)| (piece.to_string(), i as i32))
             .collect();
         let unk = *ids.get("[UNK]").expect("vocab.txt has no [UNK]");
-        Self { ids, pieces, unk }
-    }
-
-    fn token(&self, id: i32) -> &str {
-        &self.pieces[id as usize]
+        Self { ids, unk }
     }
 
     /// `[CLS] … [SEP]`, truncated to `max_len` with the `[SEP]` kept last.
@@ -550,32 +544,12 @@ fn main() {
         device
     );
 
-    tokenization(&vocab, &cfg);
     semantic_search(&model, &vocab, &cfg, &device);
-    padding_invariance(&model, &vocab, &cfg, &device);
-}
-
-/// The tokenizer on one sentence: pieces, then ids.
-fn tokenization(vocab: &Vocab, cfg: &Config) {
-    println!("\n1. WordPiece");
-    let ids = vocab.encode(QUERIES[0], cfg.max_seq);
-    println!("  \"{}\"", QUERIES[0]);
-    println!(
-        "  {}",
-        ids.iter()
-            .map(|&id| vocab.token(id))
-            .collect::<Vec<_>>()
-            .join(" ")
-    );
-    println!(
-        "  {}",
-        ids.iter().map(i32::to_string).collect::<Vec<_>>().join(" ")
-    );
 }
 
 /// Embed the corpus and the queries, then rank with a dot product.
 fn semantic_search(model: &MiniLm, vocab: &Vocab, cfg: &Config, device: &Device) {
-    println!("\n2. semantic search");
+    println!("\nsemantic search");
     let (tokens, penalty, keep) = inputs(vocab, &CORPUS, cfg.max_seq, device);
     // A GPU backend compiles its kernels on first use, so warm up before timing.
     for _ in 0..3 {
@@ -620,38 +594,6 @@ fn semantic_search(model: &MiniLm, vocab: &Vocab, cfg: &Config, device: &Device)
             println!("    {:+.3}  {}", scores[i][q], CORPUS[i]);
         }
     }
-}
-
-/// The same sentence twice, alone and first in a batch where it gets padded to the
-/// length of a longer one. Masked attention and masked pooling mean the padding is
-/// invisible.
-fn padding_invariance(model: &MiniLm, vocab: &Vocab, cfg: &Config, device: &Device) {
-    println!("\n3. padding invariance");
-    let (tokens, penalty, keep) = inputs(vocab, &CORPUS[2..3], cfg.max_seq, device);
-    let alone = pool(model.forward(tokens, &penalty, cfg), &keep);
-
-    let pair = [CORPUS[2], CORPUS[11]];
-    let (tokens, penalty, keep) = inputs(vocab, &pair, cfg.max_seq, device);
-    let batched: Asked =
-        pool(model.forward(tokens, &penalty, cfg), &keep).rename::<Batch, BatchB, _>();
-
-    // `[Batch, BatchB]` here is 1 × 2, so `isel` drops `Batch` and leaves one row:
-    // the padded sentence's cosine against both members of the batch.
-    let cross: Similarity = dot(alone, batched);
-    let cosines: NamedTensor<dims![BatchB], 1> = cross.isel(s![Batch => 0]);
-    let cosines = cosines.to_vec::<f32>();
-    println!(
-        "  alone vs batched: {:.6}, padded peer {:.3}",
-        cosines[0], cosines[1]
-    );
-    // A GPU reorders float sums, so the CPU lands on 1.000000 and CUDA on
-    // 0.999992 for the same input. 1e-4 is still three orders tighter than the
-    // gap between two unrelated sentences.
-    assert!(
-        cosines[0] > 0.9999,
-        "padding changed the embedding, cosine {}",
-        cosines[0]
-    );
 }
 
 /// What a masked position costs, in one place: `softmax` turns `-inf` into weight

@@ -305,8 +305,8 @@ backend JITs a shader per operation and the first pass over the encoder takes
 about 16 s; CUDA takes about 0.4 s. A single naive run therefore looks far slower
 than steady state on either, which is why the example warms up for three passes
 before printing its timing line. Accuracy moves with the backend too, and only in
-the last digits: the example's padding-invariance check reads 1.000000 on the CPU and
-0.999992 on CUDA, which is what reordered float32 sums do.
+the last digits: reordered float32 sums leave the similarities a few `1e-6` apart,
+while the printed rankings come out the same on either backend.
 
 ## How the type-level machinery works
 
