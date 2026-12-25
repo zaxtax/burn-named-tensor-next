@@ -693,12 +693,8 @@ fn inputs(
         keep.push(if real { 1.0 } else { 0.0 });
     }
 
-    let tokens = Tensor::<2, Int>::from_data(TensorData::new(rows.concat(), shape), device);
-    let tokens: Ids = NamedTensor::new(tokens);
-    let penalty = NamedTensor::new(Tensor::<2>::from_data(
-        TensorData::new(penalty, shape),
-        device,
-    ));
-    let keep = NamedTensor::new(Tensor::<2>::from_data(TensorData::new(keep, shape), device));
+    let tokens: Ids = NamedTensor::from_data(TensorData::new(rows.concat(), shape), device);
+    let penalty: KeyMask = NamedTensor::from_data(TensorData::new(penalty, shape), device);
+    let keep: KeepMask = NamedTensor::from_data(TensorData::new(keep, shape), device);
     (tokens, penalty, keep)
 }
