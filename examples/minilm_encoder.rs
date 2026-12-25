@@ -10,9 +10,8 @@
 //! wraps each parameter in a `NamedTensor` at the boundary, and names enter only
 //! in the computation.
 //!
-//! The point is the attention block, the "hardest named-tensor design lift":
-//! attention's `[batch, head, seq, head_dim]` is exactly where axes get silently
-//! swapped in positional code, so it is spelled out as four dims:
+//! The point is the attention block: `[batch, head, seq, head_dim]` is where
+//! positional code silently swaps axes, and here it is four dims with four names:
 //!
 //! ```text
 //!     dims![Batch, SeqLen, Hidden]          the residual stream
@@ -78,8 +77,6 @@ type KeyMask = NamedTensor<dims![Batch, Keys], 2>;
 /// `[Batch, SeqLen]`: `1.0` on a real token, `0.0` on `[PAD]`.
 type KeepMask = NamedTensor<dims![Batch, SeqLen], 2>;
 
-// Parameters: plain burn modules, no names in sight.
-
 #[derive(Clone, Copy, Debug)]
 struct Config {
     d_model: usize,
@@ -136,9 +133,9 @@ impl MiniLm {
     fn load(dir: &Path, cfg: &Config, device: &Device) -> Self {
         let path = dir.join("model.safetensors");
         let shown = path.display();
-        let hint = "run examples/fetch_minilm.sh";
-        let bytes = std::fs::read(&path)
-            .unwrap_or_else(|e| panic!("named-tensor: cannot read {shown}: {e} ({hint})"));
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| {
+            panic!("named-tensor: cannot read {shown}: {e} (run examples/fetch_minilm.sh)")
+        });
         let file = SafeTensors::deserialize(&bytes)
             .unwrap_or_else(|e| panic!("named-tensor: {shown} is not safetensors: {e}"));
 
@@ -187,9 +184,8 @@ impl MiniLm {
     /// `Hidden` re-enters on the way out, the same escape hatch a named
     /// `conv1d` would need.
     fn embed(&self, tokens: Tensor<2, Int>) -> Stream {
-        let word: Stream = NamedTensor::new(self.word.forward(tokens.clone()));
-
         let seq = tokens.shape()[1];
+        let word: Stream = NamedTensor::new(self.word.forward(tokens));
         let table: NamedTensor<dims![SeqLen, Hidden], 2> = NamedTensor::new(self.pos.weight.val());
         let pos: NamedTensor<dims![SeqLen, Hidden], 2> = table.slice_by(SeqLen, 0..seq);
 
@@ -316,11 +312,10 @@ fn pool(x: Stream, keep: &KeepMask) -> Sentence {
     let sum: Sentence = x.mul(keep.clone()).sum_dims::<dims![SeqLen], _, _>();
     let mean: Sentence = sum.div(count);
     let sq: NamedTensor<dims![Batch], 1> = mean.clone().square().sum_dims::<dims![Hidden], _, _>();
+    // A zero vector would divide by zero, and `0 * inf` is a NaN.
     let inv_norm: NamedTensor<dims![Batch], 1> = (sq + 1e-12).sqrt().recip();
     mean.mul(inv_norm)
 }
-
-// Checkpoint plumbing: names from the file, modules from burn.
 
 /// One `F32` tensor, in the shape the file records.
 fn tensor<const D: usize>(file: &SafeTensors, name: &str, device: &Device) -> Tensor<D> {
@@ -383,13 +378,17 @@ fn layer_norm_from(file: &SafeTensors, name: &str, cfg: &Config, device: &Device
     ln
 }
 
-// Tokenizer: WordPiece, the one piece of MiniLM that is not a matmul.
+/// `[CLS]`, `[SEP]` and `[PAD]`, straight out of MiniLM's vocabulary.
+const CLS: i32 = 101;
+const SEP: i32 = 102;
+const PAD: i32 = 0;
 
 /// Vocabulary plus a greedy longest-match encoder: lowercase, split punctuation,
 /// then match each word against the vocabulary, `##` marking a continuation.
 struct Vocab {
     ids: HashMap<String, i32>,
     pieces: Vec<String>,
+    unk: i32,
 }
 
 impl Vocab {
@@ -401,12 +400,15 @@ impl Vocab {
             )
         });
         let pieces: Vec<String> = text.lines().map(str::to_string).collect();
-        let ids = pieces
+        let ids: HashMap<String, i32> = pieces
             .iter()
             .enumerate()
             .map(|(i, piece)| (piece.clone(), i as i32))
             .collect();
-        Self { ids, pieces }
+        let unk = *ids
+            .get("[UNK]")
+            .expect("named-tensor: vocab.txt has no [UNK]");
+        Self { ids, pieces, unk }
     }
 
     fn piece(&self, id: i32) -> &str {
@@ -452,17 +454,10 @@ impl Vocab {
                     out.push(id);
                     start = end;
                 }
-                None => return vec![self.unk()],
+                None => return vec![self.unk],
             }
         }
         out
-    }
-
-    fn unk(&self) -> i32 {
-        *self
-            .ids
-            .get("[UNK]")
-            .expect("named-tensor: vocab.txt has no [UNK]")
     }
 }
 
@@ -496,9 +491,9 @@ fn basic_words(text: &str) -> Vec<String> {
     words
 }
 
-/// `!`–`/`, `:`–`@`, `[`–`` ` ``, `{`–`~` is what BERT's own table covers for
-/// ASCII; the rest are the quotes and dashes a sentence picks up from a word
-/// processor.
+/// BERT's ASCII table is the four runs of punctuation between `!` and `~`, which
+/// is what the first `matches!` arm spells out; the second arm adds the quotes
+/// and dashes a word processor inserts.
 fn is_punctuation(ch: char) -> bool {
     matches!(ch, '!'..='/' | ':'..='@' | '['..='`' | '{'..='~')
         || matches!(
@@ -527,8 +522,6 @@ fn strip_accent(ch: char) -> char {
         other => other,
     }
 }
-
-// Demo: twelve sentences, four queries, cosine similarity.
 
 fn main() {
     let cfg = Config::MINILM;
@@ -566,28 +559,29 @@ fn main() {
     println!("\n1. WordPiece");
     let ids = vocab.encode(queries[0], cfg.max_seq);
     println!("  \"{}\"", queries[0]);
-    let pieces: Vec<&str> = ids.iter().map(|&id| vocab.piece(id)).collect();
-    println!("  {}", pieces.join(" "));
+    println!(
+        "  {}",
+        ids.iter()
+            .map(|&id| vocab.piece(id))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     println!(
         "  {}",
         ids.iter().map(i32::to_string).collect::<Vec<_>>().join(" ")
     );
 
     println!("\n2. semantic search");
-    let rows = token_rows(&vocab, &corpus, cfg.max_seq);
-    let (pad, keep) = masks(&rows, &device);
-    let tokens = tensor_of(&rows, &device);
+    let (tokens, pad, keep) = inputs(&vocab, &corpus, &cfg, &device);
     // A GPU backend compiles its kernels on first use, so warm up before timing.
     for _ in 0..3 {
-        pool(model.encode(tokens.clone(), &pad, &cfg), &keep.clone());
+        pool(model.encode(tokens.clone(), &pad, &cfg), &keep);
     }
     let start = Instant::now();
     let sentences = pool(model.encode(tokens, &pad, &cfg), &keep);
     let elapsed = start.elapsed();
 
-    let query_rows = token_rows(&vocab, &queries, cfg.max_seq);
-    let (query_pad, query_keep) = masks(&query_rows, &device);
-    let query_tokens = tensor_of(&query_rows, &device);
+    let (query_tokens, query_pad, query_keep) = inputs(&vocab, &queries, &cfg, &device);
     // The queries are a batch of their own, so their batch axis gets its own name:
     // `dot` keeps `Batch` and `BatchB` apart and contracts only the `Hidden` they
     // share.
@@ -606,7 +600,7 @@ fn main() {
     // contracted; `Batch` and `BatchB` are exclusive and survive. The dims decide
     // the whole similarity matrix, no transpose in sight.
     let sim: NamedTensor<dims![Batch, BatchB], 2> = dot(sentences, asked);
-    let sim = read_matrix(sim);
+    let sim = read_matrix(&sim);
     for (q, query) in queries.iter().enumerate() {
         let mut ranked: Vec<usize> = (0..corpus.len()).collect();
         ranked.sort_by(|&a, &b| sim[b][q].total_cmp(&sim[a][q]));
@@ -621,16 +615,11 @@ fn main() {
     // the length of a longer one. Masked attention and masked pooling mean the
     // padding is invisible, which is the one property of this forward pass that a
     // shape mistake would break silently.
-    let one = [corpus[2]];
-    let two = [corpus[2], corpus[11]];
-    let alone_rows = token_rows(&vocab, &one, cfg.max_seq);
-    let (alone_pad, alone_keep) = masks(&alone_rows, &device);
-    let alone_tokens = tensor_of(&alone_rows, &device);
+    let (alone_tokens, alone_pad, alone_keep) = inputs(&vocab, &corpus[2..3], &cfg, &device);
     let alone = pool(model.encode(alone_tokens, &alone_pad, &cfg), &alone_keep);
 
-    let batched_rows = token_rows(&vocab, &two, cfg.max_seq);
-    let (batched_pad, batched_keep) = masks(&batched_rows, &device);
-    let batched_tokens = tensor_of(&batched_rows, &device);
+    let pair = [corpus[2], corpus[11]];
+    let (batched_tokens, batched_pad, batched_keep) = inputs(&vocab, &pair, &cfg, &device);
     let batched: NamedTensor<dims![BatchB, Hidden], 2> = pool(
         model.encode(batched_tokens, &batched_pad, &cfg),
         &batched_keep,
@@ -641,13 +630,13 @@ fn main() {
     // the padded sentence's cosine against both members of the batch.
     let cross: NamedTensor<dims![Batch, BatchB], 2> = dot(alone, batched);
     let cosines: NamedTensor<dims![BatchB], 1> = cross.isel(s![Batch => 0]);
-    let cosines = read_vec(&cosines);
+    let cosines = cosines.to_vec::<f32>();
     println!(
         "  alone vs batched: {:.6}, padded peer {:.3}",
         cosines[0], cosines[1]
     );
     // A GPU reorders float sums, so the CPU lands on 1.000000 and CUDA on
-    // 0.999997 for the same input. 1e-4 is still three orders tighter than the
+    // 0.999992 for the same input. 1e-4 is still three orders tighter than the
     // gap between two unrelated sentences.
     assert!(
         cosines[0] > 0.9999,
@@ -655,11 +644,6 @@ fn main() {
         cosines[0]
     );
 }
-
-/// `[CLS]`, `[SEP]` and `[PAD]`, straight out of MiniLM's vocabulary.
-const CLS: i32 = 101;
-const SEP: i32 = 102;
-const PAD: i32 = 0;
 
 /// What a masked position costs: one place for the convention, since the value
 /// is an additive penalty rather than a flag. `-1e4` is the usual fp16-safe
@@ -673,52 +657,52 @@ fn model_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("models/all-MiniLM-L6-v2"))
 }
 
-/// `[CLS] … [SEP]` per text, then `[PAD]` out to the longest row: the shape of a
-/// sentence is the token count, and the batch pads to the widest one.
-fn token_rows(vocab: &Vocab, texts: &[&str], max: usize) -> Vec<Vec<i32>> {
-    let mut rows: Vec<Vec<i32>> = texts.iter().map(|text| vocab.encode(text, max)).collect();
+/// One batch of token ids plus the two masks the forward pass needs, built
+/// together so ids and masks cannot describe different batches.
+///
+/// Each text becomes `[CLS] … [SEP]`, then `[PAD]` out to the longest row: the
+/// shape of a sentence is the token count, and the batch pads to the widest one.
+/// The logits take the `[Batch, Keys]` penalty, the pooling mean takes the
+/// `[Batch, SeqLen]` keep flag, and a padded position is masked in both.
+fn inputs(
+    vocab: &Vocab,
+    texts: &[&str],
+    cfg: &Config,
+    device: &Device,
+) -> (Tensor<2, Int>, KeyMask, KeepMask) {
+    let mut rows: Vec<Vec<i32>> = texts
+        .iter()
+        .map(|text| vocab.encode(text, cfg.max_seq))
+        .collect();
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     for row in &mut rows {
         row.resize(width, PAD);
     }
-    rows
-}
 
-/// The two masks the forward pass needs, built from the same rows: the logits
-/// take `[Batch, Keys]`, the pooling mean takes `[Batch, SeqLen]`.
-fn masks(rows: &[Vec<i32>], device: &Device) -> (KeyMask, KeepMask) {
-    let width = rows[0].len();
+    let shape = [rows.len(), width];
     let mut penalty = Vec::with_capacity(rows.len() * width);
     let mut keep = Vec::with_capacity(rows.len() * width);
-    for row in rows {
-        for &id in row {
-            let real = id != PAD;
-            penalty.push(if real { 0.0 } else { MASKED });
-            keep.push(if real { 1.0 } else { 0.0 });
-        }
+    for &id in rows.iter().flatten() {
+        let real = id != PAD;
+        penalty.push(if real { 0.0 } else { MASKED });
+        keep.push(if real { 1.0 } else { 0.0 });
     }
-    let shape = [rows.len(), width];
-    (
-        NamedTensor::new(Tensor::<2>::from_data(
-            TensorData::new(penalty, shape),
-            device,
-        )),
-        NamedTensor::new(Tensor::<2>::from_data(TensorData::new(keep, shape), device)),
-    )
+
+    let tokens = Tensor::<2, Int>::from_data(TensorData::new(rows.concat(), shape), device);
+    let penalty = NamedTensor::new(Tensor::<2>::from_data(
+        TensorData::new(penalty, shape),
+        device,
+    ));
+    let keep = NamedTensor::new(Tensor::<2>::from_data(TensorData::new(keep, shape), device));
+    (tokens, penalty, keep)
 }
 
-fn tensor_of(rows: &[Vec<i32>], device: &Device) -> Tensor<2, Int> {
-    let width = rows[0].len();
-    let flat: Vec<i32> = rows.iter().flatten().copied().collect();
-    Tensor::<2, Int>::from_data(TensorData::new(flat, [rows.len(), width]), device)
-}
-
-fn read_vec<const D: usize, S: NameList + Rank>(t: &NamedTensor<S, D>) -> Vec<f32> {
+/// A `[Batch, BatchB]` similarity matrix as one row per sentence, one column per
+/// query.
+fn read_matrix(t: &NamedTensor<dims![Batch, BatchB], 2>) -> Vec<Vec<f32>> {
+    let queries = t.sizes()[1];
     t.to_vec::<f32>()
-}
-
-fn read_matrix(t: NamedTensor<dims![Batch, BatchB], 2>) -> Vec<Vec<f32>> {
-    let cols = t.sizes()[1];
-    let flat = read_vec(&t);
-    flat.chunks(cols).map(|row| row.to_vec()).collect()
+        .chunks(queries)
+        .map(|row| row.to_vec())
+        .collect()
 }
