@@ -66,6 +66,51 @@ impl<S: NameList + Rank, const D: usize> NamedTensor<S, D> {
     pub fn into_inner(self) -> Tensor<D> {
         self.inner
     }
+
+    /// Run `f` on the numbers and keep every dim name: the seam for a stock burn
+    /// module or any shape-preserving edit.
+    ///
+    /// The caller claims that `f` returns a tensor with the same axes, in the same
+    /// order, because names are exactly what the closure cannot see. Anything that
+    /// moves, adds or drops an axis belongs in the named operations
+    /// ([`rename`](Self::rename), [`align_to`](Self::align_to),
+    /// [`permute`](super::ops::permute)), or at the seam, via [`NamedTensor::new`].
+    ///
+    /// ```ignore
+    /// fn layer_norm(x: Stream, ln: &LayerNorm) -> Stream {
+    ///     x.map_inner(|t| ln.forward(t))
+    /// }
+    /// ```
+    pub fn map_inner(self, f: impl FnOnce(Tensor<D>) -> Tensor<D>) -> Self {
+        NamedTensor::new(f(self.inner))
+    }
+
+    /// Axis lengths in order, the named counterpart of `shape().to_vec()`.
+    pub fn sizes(&self) -> [usize; D] {
+        self.inner.dims()
+    }
+    /// Copy the values to the host, as burn's own data type.
+    pub fn to_data(&self) -> TensorData {
+        self.inner.to_data()
+    }
+    /// Consume the tensor and hand over burn's own data type.
+    pub fn into_data(self) -> TensorData {
+        self.inner.into_data()
+    }
+    /// Read the elements out as a flat `Vec`, row-major.
+    ///
+    /// Panics if the stored dtype is not `E`; the message names the dims, so a
+    /// wrong read says which tensor it was.
+    pub fn to_vec<E: Element>(&self) -> Vec<E> {
+        let data = self.inner.to_data();
+        let dtype = data.dtype();
+        data.try_to_vec::<E>().unwrap_or_else(|err| {
+            panic!(
+                "named-tensor: cannot read {} as {dtype:?}: {err}",
+                self.dims_str()
+            )
+        })
+    }
     pub fn shape(&self) -> burn::tensor::Shape {
         self.inner.shape()
     }

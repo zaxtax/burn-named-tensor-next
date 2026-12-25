@@ -360,6 +360,48 @@ fn sum_and_rename() {
 }
 
 #[test]
+fn map_inner_keeps_every_name() {
+    let dev = dev();
+    let t: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =
+        NamedTensor::from_floats(vec![1.0f32, 2.0, 3.0, 4.0], [1usize, 2, 2], &dev);
+    let doubled = t.clone().map_inner(|x| x * 2.0);
+    assert_eq!(doubled.dim_names(), t.dim_names());
+    assert_eq!(doubled.sizes(), [1, 2, 2]);
+    assert_eq!(doubled.to_vec::<f32>(), vec![2.0, 4.0, 6.0, 8.0]);
+    // and the claim is checked where a rank change would be caught: `new`
+    assert_eq!(t.to_vec::<f32>(), vec![1.0, 2.0, 3.0, 4.0]);
+}
+
+#[test]
+fn sizes_reads_axis_lengths_in_order() {
+    let dev = dev();
+    let t: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =
+        NamedTensor::new(Tensor::zeros(Shape::new([2usize, 5, 7]), &dev));
+    assert_eq!(t.sizes(), [2, 5, 7]);
+    // the same fact `shape` reports, without the intermediate `Vec`
+    assert_eq!(t.sizes()[1], t.shape().dims::<3>()[1]);
+}
+
+#[test]
+fn to_vec_reads_row_major_and_names_the_tensor_when_the_dtype_is_wrong() {
+    let dev = dev();
+    let t: NamedTensor<dims![M, N], 2> =
+        NamedTensor::from_floats(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], [2usize, 3], &dev);
+    assert_eq!(t.to_vec::<f32>(), vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(t.to_data().dtype(), DType::F32);
+    assert_eq!(t.clone().into_data().dtype(), DType::F32);
+    let err = std::panic::catch_unwind(|| t.to_vec::<i64>()).unwrap_err();
+    let msg = match err.downcast_ref::<String>() {
+        Some(m) => m.clone(),
+        None => err.downcast_ref::<&str>().unwrap().to_string(),
+    };
+    assert!(
+        msg.starts_with("named-tensor: cannot read (M,N)"),
+        "unexpected message: {msg}"
+    );
+}
+
+#[test]
 fn sum_to_scalar() {
     let dev = dev();
     let t: NamedTensor<dims![SeqLen, Features], 2> =

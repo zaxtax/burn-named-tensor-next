@@ -378,6 +378,10 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 | `t.sum_dims::<Ks>()` | `S: RemoveAll<Ks, Output=Out>` | The reduced dims must all exist; output type has them removed, so it is computed rather than named. Shared by `mean_dims`, `max_dims`, `min_dims`, `prod_dims` |
 | `sum(t)` / `t.sum()` | `S: RemoveAll<S, Output=DNil>` | Reduces every dim, giving a `ScalarTensor`. Shared by `mean`, `max`, `min`, `prod` |
 | `rename(t)` | `S: Contains<Old>`, `S: ReplaceFirst<Old, New, Output=Out>` | Old dim must exist; output type has it swapped |
+| `t.map_inner(f)` | `f: Tensor<D> -> Tensor<D>` | Runs `f` on the numbers and keeps the dim list: the seam for a stock `burn` module. That the axes did not move is the caller's claim |
+| `t.sizes()` | (none) | Axis lengths in order, `[usize; D]`, the named `shape().to_vec()` |
+| `t.to_data()` / `t.into_data()` | (none) | burn's `TensorData`, borrowed or consumed |
+| `t.to_vec::<E>()` | (none) | Host `Vec<E>` in row-major order; panics naming the dims if the stored dtype is not `E` |
 | `align_to(t)` | `S: Subset<Out>` | Every dim of `t` must be in the target `Out`; extra target dims become size-1 (named `unsqueeze` + `permute`) |
 | `align_as(t, other)` | `S: Subset<SR>` | Align `t` to `other`'s dim list; extra dims become size-1 |
 | `t.slice(spec)` | per entry: `S: Contains<D>` | Every dim in the spec must exist; rank and dim list unchanged |
