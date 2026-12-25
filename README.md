@@ -212,6 +212,81 @@ times faster than burn's ndarray backend at the same thread count, because it
 links MKL and burn's CPU backend is a reference implementation. Named dims are a
 compile-time check and do not decide the speed of anything here.
 
+### On a GPU
+
+Nothing in the crate names a backend. burn 0.22 tensors are backend-erased and
+`Device` is a dispatch enum, so the same example runs on a GPU after turning on a
+backend feature and changing nothing else. Same binary, same inputs, warm
+medians: burn's numbers copy the result back to the host every iteration, torch's
+are CUDA-event timings over a hundred iterations.
+
+| tokens | CPU `flex` | Vulkan `wgpu` | CUDA | torch CUDA fp32 | torch CUDA bf16 |
+| -----: | ---------: | ------------: | ---: | --------------: | ---------------: |
+| 8 | 8.2 | 2.8 | 2.4 | 0.88 | 0.98 |
+| 144 | 18.1 | 3.2 | 2.7 | 0.97 | 1.06 |
+| 512 | 134 | 5.0 | 2.4 | 1.95 | 1.02 |
+| 2048 | 267 | 13.1 | 4.1 | 5.35 | 1.46 |
+
+All six columns are milliseconds for the same six layers and the same inputs, on
+an RTX 5090 Laptop; the torch columns are `transformers` 4.57 with torch 2.10,
+timed with CUDA events, fp32 without TF32. torch's eager fp32 wins at every size
+but the largest, where burn is 30% ahead; `torch.compile` in fp32 lands on 1.60
+and 4.06 on the last two rows, so a fused torch is level with burn rather than
+ahead. bf16 is the big lever and burn has no equivalent here, since the example
+loads fp32 weights.
+
+The same comparison against a hand-written positional version of this example,
+rather than against torch, shows no difference at all. With both implementations
+in one process, 31 iterations each and the order of the pair flipped in a second
+pass, the fastest pass at 2048 tokens is 4.41-4.57 ms for the named code against
+4.37-4.55 ms for the positional one, and at 512 tokens 1.90-2.00 against
+1.89-1.99. That is the expected result: the names exist only in the type system,
+so both compile to the same sequence of kernels. A single cross-process run
+easily invents a 2% difference out of drift, which is what this measurement did
+before it was paired.
+
+The reason the small rows are flat is dispatch, not arithmetic. Submitting one
+kernel costs 15 µs for a 12 × 384 matmul and 11 µs for an elementwise add through
+cubecl, against 4.6 and 2.9 through torch, and the forward pass is roughly 150
+kernel launches: 2.3 ms of floor for burn against 0.7 ms for torch, which is the
+gap in the table at 8 to 512 tokens. At 2048 tokens the arithmetic finally exceeds
+it and the two engines converge.
+
+```sh
+cargo run --release --example minilm_encoder --features gpu           # Vulkan
+CUDA_PATH=… cargo run --release --example minilm_encoder --features burn/cuda
+```
+
+`--features burn/cuda` is a feature of the dependency, so neither line is a code
+change. The Vulkan build is self-contained. The CUDA build needed two fixes here,
+and neither is an LLVM upgrade:
+
+* `pliron-llvm 0.19` imports `LLVM_InitializeAll*` unconditionally, while
+  `llvm-sys 231.0.6` started gating those declarations behind
+  `disable-alltargets-init`, a feature `cubecl-llvm` turns on. Pinning
+  `llvm-sys` to `231.0.0` (what `Cargo.lock` carries) resolves it: in that
+  release the feature is a no-op and the wrappers are always compiled. This is a
+  version skew between two crates, so `cargo update -p llvm-sys` will undo it.
+* The kernels call `erf` and `exp`, so cubecl needs `libdevice.10.bc` from a CUDA
+  toolkit's `nvvm/libdevice/`. There is no system CUDA install here, so
+  `CUDA_PATH` points at the copy that ships with `cuda-nvvm-tools`; without it the
+  first kernel fails with "libdevice.10.bc was not found".
+
+Neither fix is about the machine's LLVM, because the CUDA path uses none. cubecl
+hands `llvm-sys` the `no-llvm-linking` feature, and with that set its build script
+returns before it ever looks for `llvm-config`: the LLVM 18/19 installed here was
+never consulted, and there is nothing to upgrade. Kernels are compiled through
+`nvrtc` at run time instead, which is why the only toolkit piece needed is
+`libdevice.10.bc`.
+
+The other thing to know before timing any of it is kernel compilation. A wgpu
+backend JITs a shader per operation and the first pass over the encoder takes
+about 16 s; CUDA takes about 0.4 s. A single naive run therefore looks far slower
+than steady state on either, which is why the example warms up for three passes
+before printing its timing line. Accuracy moves with the backend too, and only in
+the last digits: the example's padding-invariance check reads 1.000000 on the CPU and
+0.999992 on CUDA, which is what reordered float32 sums do.
+
 ## How the type-level machinery works
 
 ### 1. Dimension markers via `DimName`

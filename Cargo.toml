@@ -7,6 +7,12 @@ edition     = "2024"
 name    = "named_tensor"
 path    = "src/lib.rs"
 
+[features]
+# Nothing in the crate names a backend: burn 0.22 tensors are backend-erased and
+# `Device` is a dispatch enum, so this is the whole change needed to run the
+# example on a GPU.
+gpu = ["burn/wgpu"]
+
 [dev-dependencies]
 # The example reads HuggingFace safetensors; burn already pulls this in.
 safetensors = "0.8"
