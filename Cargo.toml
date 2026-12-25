@@ -7,6 +7,10 @@ edition     = "2024"
 name    = "named_tensor"
 path    = "src/lib.rs"
 
+[dev-dependencies]
+# The example reads HuggingFace safetensors; burn already pulls this in.
+safetensors = "0.8"
+
 [dependencies]
 burn                = { version = "0.22", features = ["flex"] }
 named-tensor-macros = { path = "named-tensor-macros" }

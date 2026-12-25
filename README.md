@@ -167,6 +167,51 @@ align, so it is the one operator form with no witness, no runtime check and no
 possible panic. The scalar type is generic over burn's `ElementConversion`, so
 `f32`, `f64`, `i32`, `i64`, `u32` and `u64` all work against any tensor dtype.
 
+## A real model, not just shapes
+
+`examples/minilm_encoder.rs` runs `sentence-transformers/all-MiniLM-L6-v2` end to
+end: WordPiece tokenization, six BERT layers, masked mean pooling, and a cosine
+similarity search over a dozen sentences. The weights load into stock `burn::nn`
+modules, so the named layer only ever sees the forward pass.
+
+```sh
+examples/fetch_minilm.sh     # about 91 MB into models/
+cargo run --release --example minilm_encoder
+cargo run --release --example minilm_encoder --features gpu   # on a GPU
+```
+
+Its 4 × 12 similarity matrix agrees with `sentence-transformers` to `2e-7`, which
+is float32 noise. The same forward pass written with plain positional `Tensor`s
+lands within `4e-7` of it and costs the same. Timed on 24 cores, both versions
+in one binary sharing the loaded weights, same inputs, median of a warm run:
+
+| tokens | named (ms) | plain burn (ms) | torch (ms) |
+| -----: | ---------: | --------------: | ---------: |
+| 8 (one sentence) | 7.2 | 7.2 | 1.3 |
+| 144 (the demo) | 17.7 | 16.8 | 3.5 |
+| 512 | 93 | 93 | 14 |
+| 2048 | 203 | 200 | 44 |
+
+The torch column is the best of several thread counts, because it varies more
+across them than the first two columns vary against each other. Phase by phase
+the layer measures the same either way (the projections, the two matmuls, the
+softmax, the feed-forward block, both norms, the pooling, all within a few
+percent), so what is left is drift within a run rather than anything the names
+do.
+
+What the table will not tell you on its own is how much of a naive A/B at these
+sizes is allocator state. burn's ndarray backend allocates multi-megabyte
+temporaries per op, and whether glibc serves them from `mmap` or the heap swings
+either implementation by 20 to 25%, in whichever direction the process happened
+to warm up: the same pair of programs, unchanged, put the named version 21%
+ahead in one session and 22% behind in the next. `MALLOC_MMAP_MAX_=0` removes the
+mmap churn and leaves the numbers above.
+
+The engine is the loud term, not the dims. torch runs the 2048-token batch four
+times faster than burn's ndarray backend at the same thread count, because it
+links MKL and burn's CPU backend is a reference implementation. Named dims are a
+compile-time check and do not decide the speed of anything here.
+
 ## How the type-level machinery works
 
 ### 1. Dimension markers via `DimName`
@@ -411,6 +456,26 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 Slice specs are name-bound by construction: positional specs like
 `s![0..16, 5..10]` are rejected at compile time, so a slice can never
 silently target the wrong axis.
+
+## Reshaping: the step a name cannot check
+
+Permuting and broadcasting are name operations, and so are reductions. Splitting
+one axis into two or fusing several into one is not: the rank changes, and the new
+dims' sizes are in no name (`Hidden` does not say `12 × 32`). Those stay at the
+seam, with the names dropped and put back:
+
+```rust
+// [Batch, SeqLen, Hidden] -> [Batch, SeqLen, Head, HeadDim] -> [Batch, Head, SeqLen, HeadDim]
+let [batch, seq, _] = x.sizes();
+let split: NamedTensor<dims![Batch, SeqLen, Head, HeadDim], 4> =
+    NamedTensor::new(x.into_inner().reshape([batch, seq, 12, 32]));
+let heads: NamedTensor<dims![Batch, Head, SeqLen, HeadDim], 4> = permute(split);
+```
+
+The `reshape` is the one unchecked step, and it is one line: `into_inner` gives up
+the names, the annotation on the `let` claims the dim list back, and the `permute`
+after it is checked again. Merging is the same two steps in the other order.
+`examples/minilm_encoder.rs` does both, for its head split and its head merge.
 
 ## How this differs from prior work
 

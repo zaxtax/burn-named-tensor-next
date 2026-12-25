@@ -4341,6 +4341,7 @@ version = "0.1.0"
 dependencies = [
  "burn",
  "named-tensor-macros",
+ "safetensors 0.8.0",
 ]
 
 [[package]]
