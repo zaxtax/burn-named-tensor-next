@@ -40,16 +40,12 @@
 //!
 //! Run with `cargo run --release --example minilm_encoder`.
 
-// Spelling the dims out is the point of the example, so the long `NamedTensor`
-// annotations are deliberate.
-#![allow(clippy::type_complexity)]
-
 use burn::module::{Param, ParamId};
 use burn::nn::{Embedding, LayerNorm, LayerNormConfig, Linear};
 use burn::prelude::*;
 use named_tensor::typed::{DimName, NameList, NamedTensor, Rank, dot, matmul, permute};
 use named_tensor::{dim, dims, s};
-use safetensors::SafeTensors;
+use safetensors::{Dtype, SafeTensors};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -62,13 +58,16 @@ dim!(
 type Ids = NamedTensor<dims![Batch, SeqLen], 2, Int>;
 /// The residual stream: one vector per token.
 type Stream = NamedTensor<dims![Batch, SeqLen, Hidden], 3>;
-/// `[Batch, Head, Queries, HeadDim]`: queries. `Queries` and `Keys` are
-/// different dims even though self-attention gives them the same extent.
-type Q = NamedTensor<dims![Batch, Head, Queries, HeadDim], 4>;
-/// `[Batch, Head, Keys, HeadDim]`: keys and values. `Keys` is a *different* dim
-/// from `SeqLen`, which is what keeps `Q · Kᵀ` from collapsing into a batch
-/// matmul (see `attention`).
-type KV = NamedTensor<dims![Batch, Head, Keys, HeadDim], 4>;
+/// `[Batch, Head, Tok, HeadDim]`: one head's worth of one token axis.
+type Headed<Tok> = NamedTensor<dims![Batch, Head, Tok, HeadDim], 4>;
+type TokHead<Tok> = NamedTensor<dims![Batch, Tok, Head, HeadDim], 4>;
+type Wide = NamedTensor<dims![Batch, SeqLen, FF], 3>;
+/// Queries. `Queries` and `Keys` are different dims even though self-attention
+/// gives them the same extent.
+type Q = Headed<Queries>;
+/// Keys and values. `Keys` is a *different* dim from `SeqLen`, which is what keeps
+/// `Q · Kᵀ` from collapsing into a batch matmul (see `attention`).
+type KV = Headed<Keys>;
 /// Attention logits, then probabilities.
 type Scores = NamedTensor<dims![Batch, Head, Queries, Keys], 4>;
 /// A pooled sentence embedding.
@@ -78,12 +77,14 @@ type Sentence = NamedTensor<dims![Batch, Hidden], 2>;
 type KeyMask = NamedTensor<dims![Batch, Keys], 2>;
 /// `[Batch, SeqLen]`: `1.0` on a real token, `0.0` on `[PAD]`.
 type KeepMask = NamedTensor<dims![Batch, SeqLen], 2>;
+type Row = NamedTensor<dims![Batch], 1>;
+type Asked = NamedTensor<dims![BatchB, Hidden], 2>;
+type Similarity = NamedTensor<dims![Batch, BatchB], 2>;
 
 #[derive(Clone, Copy, Debug)]
 struct Config {
     d_model: usize,
     n_heads: usize,
-    head_dim: usize,
     n_layers: usize,
     d_ff: usize,
     vocab: usize,
@@ -95,12 +96,16 @@ impl Config {
     const MINILM: Self = Self {
         d_model: 384,
         n_heads: 12,
-        head_dim: 32,
         n_layers: 6,
         d_ff: 1536,
         vocab: 30_522,
         max_seq: 256,
     };
+
+    /// What is left of `d_model` once the heads are split off, computed not stored.
+    fn head_dim(&self) -> usize {
+        self.d_model / self.n_heads
+    }
 }
 
 /// Post-LN BERT block, as in MiniLM: `x = LN(x + Attn(x))`, then
@@ -127,19 +132,14 @@ struct MiniLm {
 }
 
 impl MiniLm {
-    /// Load the safetensors checkpoint into burn modules.
-    ///
-    /// Every name below is HuggingFace's, so the mapping is a table of strings and
-    /// nothing else; the file's `embeddings.position_ids` is `I64` and is skipped
-    /// because nothing here asks for it.
+    /// Load the safetensors checkpoint into burn modules, by HuggingFace's names.
     fn load(dir: &Path, cfg: &Config, device: &Device) -> Self {
         let path = dir.join("model.safetensors");
         let shown = path.display();
-        let bytes = std::fs::read(&path).unwrap_or_else(|e| {
-            panic!("named-tensor: cannot read {shown}: {e} (run examples/fetch_minilm.sh)")
-        });
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("cannot read {shown}: {e} (run examples/fetch_minilm.sh)"));
         let file = SafeTensors::deserialize(&bytes)
-            .unwrap_or_else(|e| panic!("named-tensor: {shown} is not safetensors: {e}"));
+            .unwrap_or_else(|e| panic!("{shown} is not safetensors: {e}"));
 
         let layers = (0..cfg.n_layers)
             .map(|i| {
@@ -157,16 +157,31 @@ impl MiniLm {
             })
             .collect();
 
-        Self {
+        let model = Self {
             word: embedding_from(&file, "embeddings.word_embeddings", device),
             pos: embedding_from(&file, "embeddings.position_embeddings", device),
             kind: embedding_from(&file, "embeddings.token_type_embeddings", device),
             norm: layer_norm_from(&file, "embeddings.LayerNorm", cfg, device),
             layers,
-        }
+        };
+        // `Config` is this file's copy of the checkpoint's `config.json`: hold the two
+        // against each other here, rather than let a width panic mid-forward.
+        let [vocab, d_model] = model.word.weight.dims();
+        assert_eq!(
+            [vocab, d_model],
+            [cfg.vocab, cfg.d_model],
+            "word table shape"
+        );
+        let [up_in, up_out] = model.layers[0].up.weight.dims();
+        assert_eq!(
+            [up_in, up_out],
+            [cfg.d_model, cfg.d_ff],
+            "feed-forward shape"
+        );
+        model
     }
 
-    fn encode(&self, tokens: Ids, mask: &KeyMask, cfg: &Config) -> Stream {
+    fn forward(&self, tokens: Ids, mask: &KeyMask, cfg: &Config) -> Stream {
         let mut x = self.embed(tokens);
         for layer in &self.layers {
             let attended = attention(layer, x.clone(), mask, cfg);
@@ -178,13 +193,8 @@ impl MiniLm {
     }
 
     /// Word ids plus learned position and sentence-A type embeddings, the three
-    /// tables MiniLM adds before its first LayerNorm.
-    ///
-    /// The word table's leading axis is the vocabulary, the one axis in this
-    /// picture that never becomes a `DimName`: a lookup is a gather over it,
-    /// burn does gathers positionally, and a named gather is still crate work.
-    /// `Hidden` re-enters on the way out, the same escape hatch a named
-    /// `conv1d` would need.
+    /// tables MiniLM adds before its first LayerNorm. The word table's leading axis
+    /// is the vocabulary, which never becomes a `DimName`: a lookup gathers over it.
     fn embed(&self, tokens: Ids) -> Stream {
         let seq = tokens.sizes()[1];
         // The lookup changes both kinds and rank, so the names stop here.
@@ -197,24 +207,14 @@ impl MiniLm {
         let kind: NamedTensor<dims![Hidden], 1> =
             NamedTensor::new(self.kind.weight.val().slice(0..1).squeeze());
 
-        // The checked `add` aligns the position table by name, so there is no
-        // `unsqueeze(0)` anywhere.
         layer_norm(word.add(pos).add(kind), &self.norm)
     }
 }
 
-/// `y = x W + b` for one `burn::nn::Linear`: the numbers are the module's, the
-/// names stay the stream's.
-///
-/// The weight is applied to the last axis, so the parameter's two axes never
-/// enter the name algebra. That is what lets a `384 → 384` projection exist at
-/// all: its weight is `[in, out]` with both extents equal, and as a dim list that
-/// is `dims![Hidden, Hidden]`, one dim twice, which a contraction over `Hidden`
-/// would read as "sum the axis you have to keep".
-///
-/// Keeping the names is a claim, not a check: `out_features` is a number, and
-/// nothing here can compare it with a dim. A projection that changes the width
-/// says so at its call site, with `rename_last`.
+/// `y = x W + b` for one `burn::nn::Linear`: the numbers are the module's, the names
+/// stay the stream's. A `384 → 384` weight is `[in, out]` with both extents equal, and
+/// as a dim list that is `dims![Hidden, Hidden]`, one dim twice, which a contraction
+/// would read as "sum the axis you have to keep", so the weight stays positional.
 fn linear<L: NameList + Rank, const D: usize>(
     x: NamedTensor<L, D>,
     lin: &Linear,
@@ -222,39 +222,30 @@ fn linear<L: NameList + Rank, const D: usize>(
     x.map_inner(|t| lin.forward(t))
 }
 
-/// `[Batch, SeqLen, Hidden]` → `[Batch, Head, Tok, HeadDim]`.
-///
-/// `Tok` is the caller's name for the token axis: `Queries` for the query
-/// projection, `Keys` for key and value. No argument carries it: the annotation
-/// at the call site picks it, which is where positional code would have to spell
-/// out a rename.
-fn split_heads<Tok>(x: Stream, cfg: &Config) -> NamedTensor<dims![Batch, Head, Tok, HeadDim], 4>
+/// `[Batch, SeqLen, Hidden]` → `[Batch, Head, Tok, HeadDim]`, where `Tok` is the
+/// caller's name for the token axis: `Queries` for the query projection, `Keys` for
+/// key and value. The call site's annotation picks it, as a rename would.
+fn split_heads<Tok>(x: Stream, cfg: &Config) -> Headed<Tok>
 where
     Tok: DimName,
 {
-    // Splitting one axis into two is a reshape, which is a rank change and so
-    // has no name to carry: it happens at the seam. The extents cannot live in
-    // the type either (`Hidden` does not say `12 × 32`), so they come from the
-    // config, in the row-major order the split takes: `Head` first, its fastest
-    // axis becoming `HeadDim`.
+    // A split is a reshape, so it happens at the seam, and `Hidden` does not say
+    // `12 × 32`, so the extents come from the config in row-major order.
     let [batch, seq, _] = x.sizes();
-    let sizes = [batch, seq, cfg.n_heads, cfg.head_dim];
-    let split: NamedTensor<dims![Batch, Tok, Head, HeadDim], 4> =
-        NamedTensor::new(x.into_inner().reshape(sizes));
+    let sizes = [batch, seq, cfg.n_heads, cfg.head_dim()];
+    let split: TokHead<Tok> = NamedTensor::new(x.into_inner().reshape(sizes));
     permute(split)
 }
 
-/// `[Batch, Head, Tok, HeadDim]` → `[Batch, SeqLen, Hidden]`, for any `Tok`.
-///
-/// Merging is the rank change in the other direction, so it also happens at the
-/// seam, and the seam names the token axis back to the stream's `SeqLen`.
-fn merge_heads<Tok>(x: NamedTensor<dims![Batch, Head, Tok, HeadDim], 4>) -> Stream
+/// `[Batch, Head, Tok, HeadDim]` → `[Batch, SeqLen, Hidden]`, for any `Tok`: the
+/// seam in the other direction, naming the token axis back to the stream's.
+fn merge_heads<Tok>(x: Headed<Tok>) -> Stream
 where
     Tok: DimName,
 {
     // Fusing needs the dims adjacent, so the head axis is gathered back behind
     // the token axis first; the merged run is then row-major and in order.
-    let together: NamedTensor<dims![Batch, Tok, Head, HeadDim], 4> = permute(x);
+    let together: TokHead<Tok> = permute(x);
     let [batch, seq, heads, head_dim] = together.sizes();
     let sizes = [batch, seq, heads * head_dim];
     NamedTensor::new(together.into_inner().reshape(sizes))
@@ -262,11 +253,8 @@ where
 
 /// Multi-head self-attention.
 fn attention(layer: &EncoderLayer, x: Stream, mask: &KeyMask, cfg: &Config) -> Stream {
-    // The token axis leaves as `SeqLen` and comes back as `Queries` or `Keys`:
-    // same extent in self-attention, different meanings. Keeping the two axes
-    // separately named is what lets the mask and the softmax name the axis they
-    // mean, and what keeps the head merge from happening in the wrong place.
-    // Only the annotations differ: `split_heads` is generic in that name.
+    // `SeqLen` leaves and comes back as `Queries` or `Keys`: same extent here,
+    // different axes, which is what keeps the mask off the wrong one.
     let q: Q = split_heads(linear(x.clone(), &layer.query), cfg);
     let k: KV = split_heads(linear(x.clone(), &layer.key), cfg);
     let v: KV = split_heads(linear(x, &layer.value), cfg);
@@ -275,33 +263,29 @@ fn attention(layer: &EncoderLayer, x: Stream, mask: &KeyMask, cfg: &Config) -> S
     // out; `Queries` and `Keys` both survive, distinct.
     let logits: Scores = matmul(q, k);
 
-    let scale = 1.0 / (cfg.head_dim as f64).sqrt();
+    let scale = (cfg.head_dim() as f32).sqrt().recip();
     let logits = logits * scale;
 
-    // Broadcast by name: `[Batch, Keys]` into `[Batch, Head, Queries, Keys]`, no
-    // manual reshaping. A mask that still carried the stream's `SeqLen` could not
-    // be added here: the mask dims have to be a subset of the logits dims.
+    // `[Batch, Keys]` broadcasts into the logits; a mask still carrying the
+    // stream's `SeqLen` could not be added here at all.
     let logits = logits.add(mask.clone());
 
     // Softmax over the named dim: no `-1`, and no way to normalise over `SeqLen`.
     let weights: Scores = logits.softmax(Keys);
 
-    let context: NamedTensor<dims![Batch, Head, Queries, HeadDim], 4> = matmul(weights, v);
+    let context: Q = matmul(weights, v);
     linear(merge_heads(context), &layer.out)
 }
 
 /// `Hidden → FF → Hidden`: one projection out of the stream's dim and one back
 /// into it, which is all the feed-forward net's shape algebra amounts to.
 fn feed_forward(layer: &EncoderLayer, x: Stream) -> Stream {
-    let up: NamedTensor<dims![Batch, SeqLen, FF], 3> = linear(x, &layer.up).rename_last::<FF>();
+    let up: Wide = linear(x, &layer.up).rename_last::<FF>();
     linear(up.gelu(), &layer.down).rename_last::<Hidden>()
 }
 
-/// LayerNorm over the last axis, which is `Hidden`, so every name survives.
-///
-/// The module normalises and rescales the trailing axis with its own epsilon and
-/// its own `gamma`/`beta`, none of which the name algebra can see. `map_inner`
-/// says that out loud: the numbers are burn's, the dims are unchanged.
+/// LayerNorm over the last axis, which is `Hidden`, so every name survives: the
+/// numbers are burn's, the dims unchanged.
 fn layer_norm(x: Stream, ln: &LayerNorm) -> Stream {
     x.map_inner(|t| ln.forward(t))
 }
@@ -311,12 +295,12 @@ fn layer_norm(x: Stream, ln: &LayerNorm) -> Stream {
 /// The mean has to skip `[PAD]`, so it is a masked sum over a masked count rather
 /// than `mean_dims`: the mask is `[Batch, SeqLen]`, which broadcasts into both.
 fn pool(x: Stream, keep: &KeepMask) -> Sentence {
-    let count: NamedTensor<dims![Batch], 1> = keep.clone().sum_dims::<dims![SeqLen], _, _>();
+    let count: Row = keep.clone().sum_dims::<dims![SeqLen], _, _>();
     let sum: Sentence = x.mul(keep.clone()).sum_dims::<dims![SeqLen], _, _>();
     let mean: Sentence = sum.div(count);
-    let sq: NamedTensor<dims![Batch], 1> = mean.clone().square().sum_dims::<dims![Hidden], _, _>();
+    let sq: Row = mean.clone().square().sum_dims::<dims![Hidden], _, _>();
     // A zero vector would divide by zero, and `0 * inf` is a NaN.
-    let inv_norm: NamedTensor<dims![Batch], 1> = (sq + 1e-12).sqrt().recip();
+    let inv_norm: Row = (sq + 1e-12).sqrt().recip();
     mean.mul(inv_norm)
 }
 
@@ -324,11 +308,11 @@ fn pool(x: Stream, keep: &KeepMask) -> Sentence {
 fn tensor<const D: usize>(file: &SafeTensors, name: &str, device: &Device) -> Tensor<D> {
     let view = file
         .tensor(name)
-        .unwrap_or_else(|e| panic!("named-tensor: no tensor {name} in the checkpoint: {e}"));
+        .unwrap_or_else(|e| panic!("no tensor {name} in the checkpoint: {e}"));
     assert_eq!(
         view.dtype(),
-        safetensors::Dtype::F32,
-        "named-tensor: {name} is {:?}, not F32",
+        Dtype::F32,
+        "{name} is {:?}, not F32",
         view.dtype()
     );
     let values: Vec<f32> = view
@@ -353,7 +337,7 @@ fn linear_from(file: &SafeTensors, name: &str, device: &Device) -> Linear {
     assert_eq!(
         weight.dims()[0],
         bias.dims()[0],
-        "named-tensor: {name} has {}-row weight but {}-long bias",
+        "{name} has {}-row weight but {}-long bias",
         weight.dims()[0],
         bias.dims()[0]
     );
@@ -398,7 +382,7 @@ impl Vocab {
     fn load(path: &Path) -> Self {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
             panic!(
-                "named-tensor: cannot read {}: {e} (run examples/fetch_minilm.sh)",
+                "cannot read {}: {e} (run examples/fetch_minilm.sh)",
                 path.display()
             )
         });
@@ -408,24 +392,22 @@ impl Vocab {
             .enumerate()
             .map(|(i, piece)| (piece.clone(), i as i32))
             .collect();
-        let unk = *ids
-            .get("[UNK]")
-            .expect("named-tensor: vocab.txt has no [UNK]");
+        let unk = *ids.get("[UNK]").expect("vocab.txt has no [UNK]");
         Self { ids, pieces, unk }
     }
 
-    fn piece(&self, id: i32) -> &str {
+    fn token(&self, id: i32) -> &str {
         &self.pieces[id as usize]
     }
 
-    /// `[CLS] … [SEP]`, truncated to `max` with the `[SEP]` kept last.
-    fn encode(&self, text: &str, max: usize) -> Vec<i32> {
+    /// `[CLS] … [SEP]`, truncated to `max_len` with the `[SEP]` kept last.
+    fn encode(&self, text: &str, max_len: usize) -> Vec<i32> {
         let mut ids = vec![CLS];
         for word in basic_words(text) {
             ids.extend(self.wordpiece(&word));
         }
         ids.push(SEP);
-        ids.truncate(max);
+        ids.truncate(max_len);
         if let Some(last) = ids.last_mut() {
             *last = SEP;
         }
@@ -464,12 +446,9 @@ impl Vocab {
     }
 }
 
-/// BERT's basic tokenizer, near enough: lowercase, strip the accents that NFD
-/// would separate, then one token per punctuation mark.
-///
-/// Two things are missing, and a demo can live without them: CJK characters are
-/// not split one per token, and punctuation is the ASCII ranges plus the marks
-/// that show up in prose, not every Unicode punctuation category.
+/// BERT's basic tokenizer, near enough: lowercase, strip the accents that NFD would
+/// separate, then one token per punctuation mark. No CJK splitting, and
+/// `is_punctuation` covers the marks prose uses rather than every Unicode category.
 fn basic_words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -526,6 +505,29 @@ fn strip_accent(ch: char) -> char {
     }
 }
 
+/// Twelve descriptions of five things, and four questions about them.
+const CORPUS: [&str; 12] = [
+    "A man is playing a guitar on a stage.",
+    "The guitarist performs in front of a crowd.",
+    "A dog is running through a field of grass.",
+    "A puppy chases a ball across the lawn.",
+    "A chef prepares a meal in a restaurant kitchen.",
+    "Someone is cooking dinner in a busy bistro.",
+    "The stock market fell sharply on Tuesday.",
+    "Share prices dropped after the earnings report.",
+    "A woman is reading a book by the window.",
+    "A person reads quietly in a library.",
+    "Heavy rain caused flooding in the city centre.",
+    "Storms and high water closed the main road.",
+];
+/// What `CORPUS` is ranked against: one query per theme.
+const QUERIES: [&str; 4] = [
+    "a musician on stage",
+    "a pet playing outdoors",
+    "cooking food",
+    "the stock market",
+];
+
 fn main() {
     let cfg = Config::MINILM;
     let device = Device::default();
@@ -536,39 +538,31 @@ fn main() {
     let model = MiniLm::load(&dir, &cfg, &device);
     let vocab = Vocab::load(&dir.join("vocab.txt"));
 
-    let corpus = [
-        "A man is playing a guitar on a stage.",
-        "The guitarist performs in front of a crowd.",
-        "A dog is running through a field of grass.",
-        "A puppy chases a ball across the lawn.",
-        "A chef prepares a meal in a restaurant kitchen.",
-        "Someone is cooking dinner in a busy bistro.",
-        "The stock market fell sharply on Tuesday.",
-        "Share prices dropped after the earnings report.",
-        "A woman is reading a book by the window.",
-        "A person reads quietly in a library.",
-        "Heavy rain caused flooding in the city centre.",
-        "Storms and high water closed the main road.",
-    ];
-    let queries = [
-        "a musician on stage",
-        "a pet playing outdoors",
-        "cooking food",
-        "the stock market",
-    ];
-
     println!(
         "all-MiniLM-L6-v2: d_model={} heads={}x{} d_ff={} layers={} vocab={} ({:?})",
-        cfg.d_model, cfg.n_heads, cfg.head_dim, cfg.d_ff, cfg.n_layers, cfg.vocab, device
+        cfg.d_model,
+        cfg.n_heads,
+        cfg.head_dim(),
+        cfg.d_ff,
+        cfg.n_layers,
+        cfg.vocab,
+        device
     );
 
+    tokenization(&vocab, &cfg);
+    semantic_search(&model, &vocab, &cfg, &device);
+    padding_invariance(&model, &vocab, &cfg, &device);
+}
+
+/// The tokenizer on one sentence: pieces, then ids.
+fn tokenization(vocab: &Vocab, cfg: &Config) {
     println!("\n1. WordPiece");
-    let ids = vocab.encode(queries[0], cfg.max_seq);
-    println!("  \"{}\"", queries[0]);
+    let ids = vocab.encode(QUERIES[0], cfg.max_seq);
+    println!("  \"{}\"", QUERIES[0]);
     println!(
         "  {}",
         ids.iter()
-            .map(|&id| vocab.piece(id))
+            .map(|&id| vocab.token(id))
             .collect::<Vec<_>>()
             .join(" ")
     );
@@ -576,71 +570,73 @@ fn main() {
         "  {}",
         ids.iter().map(i32::to_string).collect::<Vec<_>>().join(" ")
     );
+}
 
+/// Embed the corpus and the queries, then rank with a dot product.
+fn semantic_search(model: &MiniLm, vocab: &Vocab, cfg: &Config, device: &Device) {
     println!("\n2. semantic search");
-    let (tokens, pad, keep) = inputs(&vocab, &corpus, &cfg, &device);
+    let (tokens, penalty, keep) = inputs(vocab, &CORPUS, cfg.max_seq, device);
     // A GPU backend compiles its kernels on first use, so warm up before timing.
     for _ in 0..3 {
-        pool(model.encode(tokens.clone(), &pad, &cfg), &keep);
+        pool(model.forward(tokens.clone(), &penalty, cfg), &keep);
     }
     let start = Instant::now();
-    let sentences = pool(model.encode(tokens, &pad, &cfg), &keep);
+    let sentences = pool(model.forward(tokens, &penalty, cfg), &keep);
     let elapsed = start.elapsed();
 
-    let (query_tokens, query_pad, query_keep) = inputs(&vocab, &queries, &cfg, &device);
+    let (query_tokens, query_penalty, query_keep) = inputs(vocab, &QUERIES, cfg.max_seq, device);
     // The queries are a batch of their own, so their batch axis gets its own name:
     // `dot` keeps `Batch` and `BatchB` apart and contracts only the `Hidden` they
     // share.
-    let asked: NamedTensor<dims![BatchB, Hidden], 2> =
-        pool(model.encode(query_tokens, &query_pad, &cfg), &query_keep)
-            .rename::<Batch, BatchB, _>();
+    let asked: Asked = pool(
+        model.forward(query_tokens, &query_penalty, cfg),
+        &query_keep,
+    )
+    .rename::<Batch, BatchB, _>();
     println!(
         "  {} sentences, {} queries, {} layers: {:.0} ms",
-        corpus.len(),
-        queries.len(),
+        CORPUS.len(),
+        QUERIES.len(),
         cfg.n_layers,
         elapsed.as_secs_f64() * 1e3
     );
 
     // Both `Hidden` axes are shared and absent from the output, so they are
-    // contracted; `Batch` and `BatchB` are exclusive and survive. The dims decide
-    // the whole similarity matrix, no transpose in sight.
-    let sim: NamedTensor<dims![Batch, BatchB], 2> = dot(sentences, asked);
+    // contracted; `Batch` and `BatchB` are exclusive and survive.
+    let sim: Similarity = dot(sentences, asked);
     // One row per sentence, one column per query.
-    let width = sim.sizes()[1];
-    let sim: Vec<Vec<f32>> = sim
+    let n_queries = sim.sizes()[1];
+    let scores: Vec<Vec<f32>> = sim
         .to_vec::<f32>()
-        .chunks(width)
-        .map(|row| row.to_vec())
+        .chunks(n_queries)
+        .map(<[f32]>::to_vec)
         .collect();
-    for (q, query) in queries.iter().enumerate() {
-        let mut ranked: Vec<usize> = (0..corpus.len()).collect();
-        ranked.sort_by(|&a, &b| sim[b][q].total_cmp(&sim[a][q]));
+    for (q, query) in QUERIES.iter().enumerate() {
+        let mut ranked: Vec<usize> = (0..CORPUS.len()).collect();
+        ranked.sort_by(|&a, &b| scores[b][q].total_cmp(&scores[a][q]));
         println!("  \"{query}\"");
         for &i in ranked.iter().take(3) {
-            println!("    {:+.3}  {}", sim[i][q], corpus[i]);
+            println!("    {:+.3}  {}", scores[i][q], CORPUS[i]);
         }
     }
+}
 
+/// The same sentence twice, alone and first in a batch where it gets padded to the
+/// length of a longer one. Masked attention and masked pooling mean the padding is
+/// invisible.
+fn padding_invariance(model: &MiniLm, vocab: &Vocab, cfg: &Config, device: &Device) {
     println!("\n3. padding invariance");
-    // The same sentence twice: alone, and first in a batch where it gets padded to
-    // the length of a longer one. Masked attention and masked pooling mean the
-    // padding is invisible, which is the one property of this forward pass that a
-    // shape mistake would break silently.
-    let (alone_tokens, alone_pad, alone_keep) = inputs(&vocab, &corpus[2..3], &cfg, &device);
-    let alone = pool(model.encode(alone_tokens, &alone_pad, &cfg), &alone_keep);
+    let (tokens, penalty, keep) = inputs(vocab, &CORPUS[2..3], cfg.max_seq, device);
+    let alone = pool(model.forward(tokens, &penalty, cfg), &keep);
 
-    let pair = [corpus[2], corpus[11]];
-    let (batched_tokens, batched_pad, batched_keep) = inputs(&vocab, &pair, &cfg, &device);
-    let batched: NamedTensor<dims![BatchB, Hidden], 2> = pool(
-        model.encode(batched_tokens, &batched_pad, &cfg),
-        &batched_keep,
-    )
-    .rename::<Batch, BatchB, _>();
+    let pair = [CORPUS[2], CORPUS[11]];
+    let (tokens, penalty, keep) = inputs(vocab, &pair, cfg.max_seq, device);
+    let batched: Asked =
+        pool(model.forward(tokens, &penalty, cfg), &keep).rename::<Batch, BatchB, _>();
 
     // `[Batch, BatchB]` here is 1 × 2, so `isel` drops `Batch` and leaves one row:
     // the padded sentence's cosine against both members of the batch.
-    let cross: NamedTensor<dims![Batch, BatchB], 2> = dot(alone, batched);
+    let cross: Similarity = dot(alone, batched);
     let cosines: NamedTensor<dims![BatchB], 1> = cross.isel(s![Batch => 0]);
     let cosines = cosines.to_vec::<f32>();
     println!(
@@ -652,49 +648,49 @@ fn main() {
     // gap between two unrelated sentences.
     assert!(
         cosines[0] > 0.9999,
-        "named-tensor: padding changed the embedding, cosine {}",
+        "padding changed the embedding, cosine {}",
         cosines[0]
     );
 }
 
-/// What a masked position costs: one place for the convention, since the value
-/// is an additive penalty rather than a flag. `-1e4` is the usual fp16-safe
-/// variant of this idiom; the mask means the same thing either way.
+/// What a masked position costs, in one place: `softmax` turns `-inf` into weight
+/// zero, and the alternative (`-1e4`) is only for backends that cannot hold it.
 const MASKED: f32 = f32::NEG_INFINITY;
 
-/// One batch of token ids plus the two masks the forward pass needs, built
-/// together so ids and masks cannot describe different batches.
+/// One batch: the ids and the two masks that describe them, returned together so
+/// that ids and masks cannot describe different batches.
 ///
-/// Each text becomes `[CLS] … [SEP]`, then `[PAD]` out to the longest row: the
-/// shape of a sentence is the token count, and the batch pads to the widest one.
-/// The logits take the `[Batch, Keys]` penalty, the pooling mean takes the
-/// `[Batch, SeqLen]` keep flag, and a padded position is masked in both.
+/// Each text becomes `[CLS] … [SEP]`, then `[PAD]` out to the longest row: the shape
+/// of a sentence is the token count, and the batch pads to the widest one. The logits
+/// take the `[Batch, Keys]` penalty, the pooling mean takes the `[Batch, SeqLen]` keep
+/// flag, and a padded position is masked in both.
 fn inputs(
     vocab: &Vocab,
     texts: &[&str],
-    cfg: &Config,
+    max_len: usize,
     device: &Device,
 ) -> (Ids, KeyMask, KeepMask) {
     let mut rows: Vec<Vec<i32>> = texts
         .iter()
-        .map(|text| vocab.encode(text, cfg.max_seq))
+        .map(|text| vocab.encode(text, max_len))
         .collect();
-    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let longest = rows.iter().map(Vec::len).max().unwrap_or(0);
     for row in &mut rows {
-        row.resize(width, PAD);
+        row.resize(longest, PAD);
     }
 
-    let shape = [rows.len(), width];
-    let mut penalty = Vec::with_capacity(rows.len() * width);
-    let mut keep = Vec::with_capacity(rows.len() * width);
+    let shape = [rows.len(), longest];
+    let mut penalty = Vec::with_capacity(rows.len() * longest);
+    let mut keep = Vec::with_capacity(rows.len() * longest);
     for &id in rows.iter().flatten() {
         let real = id != PAD;
         penalty.push(if real { 0.0 } else { MASKED });
         keep.push(if real { 1.0 } else { 0.0 });
     }
 
-    let tokens: Ids = NamedTensor::from_data(TensorData::new(rows.concat(), shape), device);
-    let penalty: KeyMask = NamedTensor::from_data(TensorData::new(penalty, shape), device);
-    let keep: KeepMask = NamedTensor::from_data(TensorData::new(keep, shape), device);
-    (tokens, penalty, keep)
+    (
+        NamedTensor::from_data(TensorData::new(rows.concat(), shape), device),
+        NamedTensor::from_data(TensorData::new(penalty, shape), device),
+        NamedTensor::from_data(TensorData::new(keep, shape), device),
+    )
 }
