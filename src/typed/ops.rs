@@ -539,58 +539,84 @@ macro_rules! reduce {
     };
 }
 
-/// Replace dim `src` with the run `new`, whose extents are given in that order.
+/// Replace dim `Src` with the run `Run`, whose extents are given in that order.
 ///
 /// A split is a reshape, so the extents are values, not type facts: their product
-/// is checked against `src`'s extent, and the computed list against the annotation.
-/// The `split_dims!` macro is the spelling that reads like a shape.
-pub fn split_dims<S, Out, const D: usize, const D_OUT: usize, K: Basic>(
+/// is checked against `Src`'s extent, and the computed list against the annotation.
+/// That `Src` is present is a bound, so a name the tensor does not carry is a
+/// compile error. The `split_dims!` macro is the spelling that reads like a shape.
+///
+/// ```compile_fail,E0277
+/// # use named_tensor::typed::NamedTensor;
+/// # use named_tensor::{dim, dims, split_dims};
+/// # dim!(Batch, Features, H, K);
+/// # fn f(x: NamedTensor<dims![Batch, Features], 2>) {
+/// // `Hidden` is not a dim of `x`.
+/// let _: NamedTensor<dims![Batch, H, K], 3> = split_dims!(x, Hidden => [H, K], H = 4, K = 3);
+/// # }
+/// ```
+pub fn split_dims<Src, Run, S, Out, Idx, const D: usize, const D_OUT: usize, K: Basic>(
     t: NamedTensor<S, D, K>,
-    src: &'static str,
-    new: &[&'static str],
     extents: &[usize],
 ) -> NamedTensor<Out, D_OUT, K>
 where
-    S: NameList + Rank,
+    Src: DimName,
+    Run: NameList,
+    S: NameList + Rank + Contains<Src, Idx>,
     Out: NameList + Rank,
 {
+    let new = Run::names();
     assert_eq!(
         new.len(),
         extents.len(),
-        "named-tensor: split of '{src}' names {} dims but gives {} extents",
+        "named-tensor: split of '{}' names {} dims but gives {} extents",
+        Src::NAME,
         new.len(),
         extents.len(),
     );
-    let axis = unique_axis(t.dim_names(), src);
+    let axis = unique_axis(t.dim_names(), Src::NAME);
     let expected: usize = extents.iter().product();
     let mut sizes = t.sizes().to_vec();
     assert_eq!(
         sizes[axis],
         expected,
-        "named-tensor: split of '{src}' expects {} but that dim is {}",
+        "named-tensor: split of '{}' expects {} but that dim is {}",
+        Src::NAME,
         fmt_product(extents),
         sizes[axis],
     );
     sizes.splice(axis..=axis, extents.iter().copied());
     let mut names = t.dim_names().to_vec();
-    names.splice(axis..=axis, new.iter().copied());
+    names.splice(axis..=axis, new);
     let sizes = to_array(sizes);
     NamedTensor::checked(t.into_inner().reshape(sizes), names)
 }
 
-/// Replace the adjacent run `run` with the dim `dst`, whose extent is their product.
+/// Replace the adjacent run `Run` with the dim `Dst`, whose extent is their product.
 ///
-/// Adjacency and order are positions, not type facts, so they are checked here.
-/// The `merge_dims!` macro is the spelling that reads like a shape.
-pub fn merge_dims<S, Out, const D: usize, const D_OUT: usize, K: Basic>(
+/// Adjacency and order are positions, not type facts, so they are checked here;
+/// that every dim of `Run` exists is a bound, so it is a compile error. The
+/// `merge_dims!` macro is the spelling that reads like a shape.
+///
+/// ```compile_fail,E0277
+/// # use named_tensor::typed::NamedTensor;
+/// # use named_tensor::{dim, dims, merge_dims};
+/// # dim!(Batch, H, K, Hidden);
+/// # fn f(x: NamedTensor<dims![Batch, Hidden], 2>) {
+/// // `H` and `K` are not dims of `x`.
+/// let _: NamedTensor<dims![Batch, Hidden], 2> = merge_dims!(x, [H, K] => Hidden);
+/// # }
+/// ```
+pub fn merge_dims<Run, Dst, S, Out, Idx, const D: usize, const D_OUT: usize, K: Basic>(
     t: NamedTensor<S, D, K>,
-    run: &[&'static str],
-    dst: &'static str,
 ) -> NamedTensor<Out, D_OUT, K>
 where
+    Run: NameList + Subset<S, Idx>,
+    Dst: DimName,
     S: NameList + Rank,
     Out: NameList + Rank,
 {
+    let run = Run::names();
     assert!(
         !run.is_empty(),
         "named-tensor: merge needs at least one dim"
@@ -598,7 +624,7 @@ where
     let names = t.dim_names();
     let axis = names
         .windows(run.len())
-        .position(|w| w == run)
+        .position(|w| w == run.as_slice())
         .unwrap_or_else(|| {
             panic!("named-tensor: dims {run:?} are not adjacent in order in {names:?}")
         });
@@ -607,19 +633,17 @@ where
     let mut sizes = sizes.to_vec();
     sizes.splice(axis..axis + run.len(), [merged]);
     let mut names = names.to_vec();
-    names.splice(axis..axis + run.len(), [dst]);
+    names.splice(axis..axis + run.len(), [Dst::NAME]);
     let sizes = to_array(sizes);
     NamedTensor::checked(t.into_inner().reshape(sizes), names)
 }
 
-/// The one axis called `name`, since a repeated dim would leave the choice open.
+/// The one axis called `name`. That it exists is a bound elsewhere; a repeated dim
+/// would leave the choice open, and no type rules that out.
 fn unique_axis(names: &[&'static str], name: &'static str) -> usize {
-    let mut found = names.iter().enumerate().filter(|(_, n)| **n == name);
-    let (axis, _) = found
-        .next()
-        .unwrap_or_else(|| panic!("named-tensor: dim '{name}' not found in {names:?}"));
+    let axis = find_axis(names, name);
     assert!(
-        found.next().is_none(),
+        names.iter().filter(|n| **n == name).count() == 1,
         "named-tensor: dim '{name}' appears twice in {names:?}",
     );
     axis
@@ -648,10 +672,8 @@ fn to_array<const N: usize>(v: Vec<usize>) -> [usize; N] {
 #[macro_export]
 macro_rules! split_dims {
     ($t:expr, $src:ident => [$($new:ident),+ $(,)?] $(, $extent:ident = $value:expr)* $(,)?) => {
-        $crate::typed::ops::split_dims(
+        $crate::typed::ops::split_dims::<$src, $crate::dims![$($new),+], _, _, _, _, _, _>(
             $t,
-            stringify!($src),
-            &[$(stringify!($new)),+],
             &[$($value),+],
         )
     };
@@ -665,6 +687,6 @@ macro_rules! split_dims {
 #[macro_export]
 macro_rules! merge_dims {
     ($t:expr, [$($run:ident),+ $(,)?] => $dst:ident $(,)?) => {
-        $crate::typed::ops::merge_dims($t, &[$(stringify!($run)),+], stringify!($dst))
+        $crate::typed::ops::merge_dims::<$crate::dims![$($run),+], $dst, _, _, _, _, _, _>($t)
     };
 }

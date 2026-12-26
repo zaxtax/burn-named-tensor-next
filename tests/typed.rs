@@ -1521,15 +1521,6 @@ fn split_output_must_be_the_annotated_list() {
 }
 
 #[test]
-#[should_panic(expected = "named-tensor: dim 'Hidden' not found in")]
-fn split_names_the_dim_it_does_not_have() {
-    let dev = dev();
-    let x: NamedTensor<dims![Batch, Features], 2> =
-        NamedTensor::new(Tensor::ones(Shape::new([2usize, 12]), &dev));
-    let _: NamedTensor<dims![H, K, Features], 3> = split_dims!(x, Hidden => [H, K], H = 4, K = 3);
-}
-
-#[test]
 #[should_panic(expected = "named-tensor: dims [\"H\", \"K\"] are not adjacent in order in")]
 fn merge_needs_the_run_adjacent_and_in_order() {
     let dev = dev();
