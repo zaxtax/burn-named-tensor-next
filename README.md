@@ -548,8 +548,8 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 | `t.isel(s![D => 0, …])` | per entry: `S: Contains<D>`, then `S: RemoveAll<Spec::Dims, Output=Out>` | Indexes several dims at once and removes all of them; output list computed from the spec. Integer entries only: a range entry builds a `DimSlice`, which `isel` rejects |
 | `t.squeeze_dim(D)` | `S: Contains<D>`, `S: Remove<D, Output=Out>` | Dim must exist (and be size 1 at runtime); output type has it removed |
 | `t.squeeze::<Ks>()` | `S: RemoveAll<Ks, Output=Out>` | Listed dims must exist (and be size 1 at runtime); output type has them removed |
-| `split_dims!(t, D => [A, B], A = 2, B = 3)` | `S: Contains<D>` | `D` must be a dim of `t`. The extents are values, so their product is checked at runtime against `D`'s extent, and the list the macro computes against the annotated `Out` |
-| `merge_dims!(t, [A, B] => D)` | every dim of the run: `Run: Subset<S>` | Fuses an adjacent run into one dim, of extent equal to the product; adjacency and order are positions, so they are runtime checks |
+| `split_dims!(t, D => [A, B], A = 2, B = 3)` | `S: Contains<D>` | `D` must be a dim of `t`. The sizes are values, so their product is checked at runtime against `D`'s size, and the list the macro computes against the annotated `Out` |
+| `merge_dims!(t, [A, B] => D)` | every dim of the run: `Run: Subset<S>` | Fuses an adjacent run into one dim, of size equal to the product; adjacency and order are positions, so they are runtime checks |
 
 Slice specs are name-bound by construction: positional specs like
 `s![0..16, 5..10]` are rejected at compile time, so a slice can never
@@ -571,11 +571,11 @@ let merged: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =
     merge_dims!(split, [Head, HeadDim] => Hidden);
 ```
 
-The extents are values, so they cannot be type facts. What a name can state is
-stated by a bound: `split_dims!` requires its source dim to be in the tensor's list
-and `merge_dims!` requires every dim of its run, so a mistyped or absent dim is a
-compile error naming it. What is left is checked at runtime: `split_dims!`
-multiplies the extents and asserts the product is the source's extent, both macros
+The sizes are values, so they cannot be type facts. What a name can state is stated
+by a bound: `split_dims!` requires its source dim to be in the tensor's list and
+`merge_dims!` requires every dim of its run, so a mistyped or absent dim is a compile
+error naming it. What is left is checked at runtime: `split_dims!` multiplies the
+sizes and asserts the product is the source's size, both macros
 compare the list they compute against the annotation on the `let` (so a transposed
 pair like `[HeadDim, Head]` is rejected), and `merge_dims!` checks that the run it
 was given is adjacent and in the order written. `examples/minilm_encoder.rs` uses

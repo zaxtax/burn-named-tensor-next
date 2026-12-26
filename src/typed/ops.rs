@@ -539,10 +539,10 @@ macro_rules! reduce {
     };
 }
 
-/// Replace dim `Src` with the run `Run`, whose extents are given in that order.
+/// Replace dim `Src` with the run `Run`, whose sizes are given in that order.
 ///
-/// A split is a reshape, so the extents are values, not type facts: their product
-/// is checked against `Src`'s extent, and the computed list against the annotation.
+/// A split is a reshape, so the sizes are values, not type facts: their product is
+/// checked against `Src`'s size, and the computed list against the annotation.
 /// That `Src` is present is a bound, so a name the tensor does not carry is a
 /// compile error. The `split_dims!` macro is the spelling that reads like a shape.
 ///
@@ -557,7 +557,7 @@ macro_rules! reduce {
 /// ```
 pub fn split_dims<Src, Run, S, Out, Idx, const D: usize, const D_OUT: usize, K: Basic>(
     t: NamedTensor<S, D, K>,
-    extents: &[usize],
+    sizes: &[usize],
 ) -> NamedTensor<Out, D_OUT, K>
 where
     Src: DimName,
@@ -568,31 +568,31 @@ where
     let new = Run::names();
     assert_eq!(
         new.len(),
-        extents.len(),
-        "named-tensor: split of '{}' names {} dims but gives {} extents",
+        sizes.len(),
+        "named-tensor: split of '{}' names {} dims but gives {} sizes",
         Src::NAME,
         new.len(),
-        extents.len(),
+        sizes.len(),
     );
     let axis = unique_axis(t.dim_names(), Src::NAME);
-    let expected: usize = extents.iter().product();
-    let mut sizes = t.sizes().to_vec();
+    let product: usize = sizes.iter().product();
+    let mut shape = t.sizes().to_vec();
     assert_eq!(
-        sizes[axis],
-        expected,
+        shape[axis],
+        product,
         "named-tensor: split of '{}' expects {} but that dim is {}",
         Src::NAME,
-        fmt_product(extents),
-        sizes[axis],
+        fmt_product(sizes),
+        shape[axis],
     );
-    sizes.splice(axis..=axis, extents.iter().copied());
+    shape.splice(axis..=axis, sizes.iter().copied());
     let mut names = t.dim_names().to_vec();
     names.splice(axis..=axis, new);
-    let sizes = to_array(sizes);
-    NamedTensor::checked(t.into_inner().reshape(sizes), names)
+    let shape = to_array(shape);
+    NamedTensor::checked(t.into_inner().reshape(shape), names)
 }
 
-/// Replace the adjacent run `Run` with the dim `Dst`, whose extent is their product.
+/// Replace the adjacent run `Run` with the dim `Dst`, whose size is their product.
 ///
 /// Adjacency and order are positions, not type facts, so they are checked here;
 /// that every dim of `Run` exists is a bound, so it is a compile error. The
@@ -649,8 +649,8 @@ fn unique_axis(names: &[&'static str], name: &'static str) -> usize {
     axis
 }
 
-fn fmt_product(extents: &[usize]) -> String {
-    extents
+fn fmt_product(sizes: &[usize]) -> String {
+    sizes
         .iter()
         .map(usize::to_string)
         .collect::<Vec<_>>()
@@ -663,7 +663,7 @@ fn to_array<const N: usize>(v: Vec<usize>) -> [usize; N] {
         .unwrap_or_else(|_| panic!("named-tensor: {N} dims expected but the shape has {len}"))
 }
 
-/// Split one named dim into a run of named dims, extents given in that order.
+/// Split one named dim into a run of named dims, sizes given in that order.
 ///
 /// ```ignore
 /// let split: TokHead<Tok> =
@@ -671,10 +671,10 @@ fn to_array<const N: usize>(v: Vec<usize>) -> [usize; N] {
 /// ```
 #[macro_export]
 macro_rules! split_dims {
-    ($t:expr, $src:ident => [$($new:ident),+ $(,)?] $(, $extent:ident = $value:expr)* $(,)?) => {
+    ($t:expr, $src:ident => [$($new:ident),+ $(,)?] $(, $dim:ident = $size:expr)* $(,)?) => {
         $crate::typed::ops::split_dims::<$src, $crate::dims![$($new),+], _, _, _, _, _, _>(
             $t,
-            &[$($value),+],
+            &[$($size),+],
         )
     };
 }

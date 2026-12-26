@@ -1501,7 +1501,7 @@ fn merge_takes_the_run_wherever_it_sits() {
 
 #[test]
 #[should_panic(expected = "named-tensor: split of 'Hidden' expects 4 × 3 but that dim is 8")]
-fn split_extents_must_multiply_to_the_source_dim() {
+fn split_sizes_must_multiply_to_the_source_dim() {
     let dev = dev();
     let x: NamedTensor<dims![Batch, Hidden], 2> =
         NamedTensor::new(Tensor::ones(Shape::new([2usize, 8]), &dev));
@@ -1516,7 +1516,7 @@ fn split_output_must_be_the_annotated_list() {
     let dev = dev();
     let x: NamedTensor<dims![Batch, Hidden], 2> =
         NamedTensor::new(Tensor::ones(Shape::new([2usize, 12]), &dev));
-    // The extents are right, the names are in the wrong order.
+    // The sizes are right, the names are in the wrong order.
     let _: NamedTensor<dims![Batch, K, H], 3> = split_dims!(x, Hidden => [H, K], H = 4, K = 3);
 }
 
