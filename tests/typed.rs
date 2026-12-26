@@ -5,7 +5,7 @@ use named_tensor::typed::{
     NamedTensor, ScalarTensor, add, align_as, align_to, concat, div, dot, matmul, mul, permute,
     rename, stack, sub, sum,
 };
-use named_tensor::{dim, dims, s};
+use named_tensor::{dim, dims, merge_dims, s, split_dims};
 
 dim!(
     Batch, M, K, K2, N, Features, SeqLen, Hidden, Classes, Layer, H
@@ -1464,4 +1464,76 @@ fn an_int_tensor_can_carry_names_too() {
     keep.inner
         .into_data()
         .assert_eq(&TensorData::from([[1.0f32, 1.0, 0.0]]), true);
+}
+
+#[test]
+fn split_dims_replaces_one_dim_with_a_run() {
+    let dev = dev();
+    let x: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 3, 12]), &dev));
+    let split: NamedTensor<dims![Batch, SeqLen, H, K], 4> =
+        split_dims!(x, Hidden => [H, K], H = 4, K = 3);
+    assert_eq!(split.dim_names(), &["Batch", "SeqLen", "H", "K"]);
+    assert_eq!(split.sizes(), [2, 3, 4, 3]);
+}
+
+#[test]
+fn split_then_merge_round_trips_the_names() {
+    let dev = dev();
+    let x: NamedTensor<dims![Batch, Hidden], 2> =
+        NamedTensor::new(Tensor::arange(0..24, &dev).float().reshape([2, 12]));
+    let before = x.inner.to_data();
+    let split: NamedTensor<dims![Batch, H, K], 3> = split_dims!(x, Hidden => [H, K], H = 4, K = 3);
+    let merged: NamedTensor<dims![Batch, Hidden], 2> = merge_dims!(split, [H, K] => Hidden);
+    assert_eq!(merged.dim_names(), &["Batch", "Hidden"]);
+    merged.inner.into_data().assert_eq(&before, true);
+}
+
+#[test]
+fn merge_takes_the_run_wherever_it_sits() {
+    let dev = dev();
+    let x: NamedTensor<dims![H, K, Batch], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([4usize, 3, 2]), &dev));
+    let merged: NamedTensor<dims![Hidden, Batch], 2> = merge_dims!(x, [H, K] => Hidden);
+    assert_eq!(merged.dim_names(), &["Hidden", "Batch"]);
+    assert_eq!(merged.sizes(), [12, 2]);
+}
+
+#[test]
+#[should_panic(expected = "named-tensor: split of 'Hidden' expects 4 × 3 but that dim is 8")]
+fn split_extents_must_multiply_to_the_source_dim() {
+    let dev = dev();
+    let x: NamedTensor<dims![Batch, Hidden], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 8]), &dev));
+    let _: NamedTensor<dims![Batch, H, K], 3> = split_dims!(x, Hidden => [H, K], H = 4, K = 3);
+}
+
+#[test]
+#[should_panic(
+    expected = "named-tensor: computed dim list `[Batch, H, K]` is not the annotated one"
+)]
+fn split_output_must_be_the_annotated_list() {
+    let dev = dev();
+    let x: NamedTensor<dims![Batch, Hidden], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 12]), &dev));
+    // The extents are right, the names are in the wrong order.
+    let _: NamedTensor<dims![Batch, K, H], 3> = split_dims!(x, Hidden => [H, K], H = 4, K = 3);
+}
+
+#[test]
+#[should_panic(expected = "named-tensor: dim 'Hidden' not found in")]
+fn split_names_the_dim_it_does_not_have() {
+    let dev = dev();
+    let x: NamedTensor<dims![Batch, Features], 2> =
+        NamedTensor::new(Tensor::ones(Shape::new([2usize, 12]), &dev));
+    let _: NamedTensor<dims![H, K, Features], 3> = split_dims!(x, Hidden => [H, K], H = 4, K = 3);
+}
+
+#[test]
+#[should_panic(expected = "named-tensor: dims [\"H\", \"K\"] are not adjacent in order in")]
+fn merge_needs_the_run_adjacent_and_in_order() {
+    let dev = dev();
+    let x: NamedTensor<dims![H, Batch, K], 3> =
+        NamedTensor::new(Tensor::ones(Shape::new([4usize, 2, 3]), &dev));
+    let _: NamedTensor<dims![Hidden, Batch], 2> = merge_dims!(x, [H, K] => Hidden);
 }

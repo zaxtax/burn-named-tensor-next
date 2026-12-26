@@ -44,7 +44,7 @@ use burn::module::{Param, ParamId};
 use burn::nn::{Embedding, LayerNorm, LayerNormConfig, Linear};
 use burn::prelude::*;
 use named_tensor::typed::{DimName, NameList, NamedTensor, Rank, dot, matmul, permute};
-use named_tensor::{dim, dims, s};
+use named_tensor::{dim, dims, merge_dims, s, split_dims};
 use safetensors::{Dtype, SafeTensors};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -229,12 +229,14 @@ fn split_heads<Tok>(x: Stream, cfg: &Config) -> Headed<Tok>
 where
     Tok: DimName,
 {
-    // A split is a reshape, so it happens at the seam, and `Hidden` does not say
-    // `12 × 32`, so the extents come from the config in row-major order.
-    let [batch, seq, _] = x.sizes();
-    let sizes = [batch, seq, cfg.n_heads, cfg.head_dim()];
-    let split: TokHead<Tok> = NamedTensor::new(x.into_inner().reshape(sizes));
-    permute(split)
+    let split: TokHead<SeqLen> = split_dims!(
+        x,
+        Hidden => [Head, HeadDim],
+        Head = cfg.n_heads,
+        HeadDim = cfg.head_dim()
+    );
+    // Row-major, so the half-token axis sits before the head axis here.
+    permute(split.rename::<SeqLen, Tok, _>())
 }
 
 /// `[Batch, Head, Tok, HeadDim]` → `[Batch, SeqLen, Hidden]`, for any `Tok`: the
@@ -243,12 +245,9 @@ fn merge_heads<Tok>(x: Headed<Tok>) -> Stream
 where
     Tok: DimName,
 {
-    // Fusing needs the dims adjacent, so the head axis is gathered back behind
-    // the token axis first; the merged run is then row-major and in order.
-    let together: TokHead<Tok> = permute(x);
-    let [batch, seq, heads, head_dim] = together.sizes();
-    let sizes = [batch, seq, heads * head_dim];
-    NamedTensor::new(together.into_inner().reshape(sizes))
+    let permuted: TokHead<Tok> = permute(x);
+    let together: TokHead<SeqLen> = permuted.rename::<Tok, SeqLen, _>();
+    merge_dims!(together, [Head, HeadDim] => Hidden)
 }
 
 /// Multi-head self-attention.

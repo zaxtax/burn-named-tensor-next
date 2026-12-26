@@ -56,6 +56,32 @@ impl<S: NameList + Rank, const D: usize, K: Basic> NamedTensor<S, D, K> {
         }
     }
 
+    /// Build from `inner`, asserting that `names` is exactly the list `S` declares.
+    ///
+    /// The dim-shape macros compute the output list at runtime from the input's
+    /// names, so the annotation is what has to agree with them.
+    pub(crate) fn checked(inner: Tensor<D, K>, names: Vec<&'static str>) -> Self {
+        assert_eq!(
+            names.len(),
+            S::RANK,
+            "named-tensor: computed {} dims but dim list `[{}]` has {}",
+            names.len(),
+            S::names().join(", "),
+            S::RANK,
+        );
+        assert_eq!(
+            names,
+            S::names(),
+            "named-tensor: computed dim list `[{}]` is not the annotated one",
+            names.join(", "),
+        );
+        Self {
+            inner,
+            names: S::names(),
+            _s: PhantomData,
+        }
+    }
+
     /// Build from raw data, mirroring [`Tensor::from_data`]. Dim names come
     /// from the type `S`.
     pub fn from_data<T: Into<TensorData>>(data: T, device: &Device) -> Self {

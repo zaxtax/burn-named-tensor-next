@@ -548,6 +548,8 @@ the `Subset` bound rejects any target that omits a source dim at compile time.
 | `t.isel(s![D => 0, …])` | per entry: `S: Contains<D>`, then `S: RemoveAll<Spec::Dims, Output=Out>` | Indexes several dims at once and removes all of them; output list computed from the spec. Integer entries only: a range entry builds a `DimSlice`, which `isel` rejects |
 | `t.squeeze_dim(D)` | `S: Contains<D>`, `S: Remove<D, Output=Out>` | Dim must exist (and be size 1 at runtime); output type has it removed |
 | `t.squeeze::<Ks>()` | `S: RemoveAll<Ks, Output=Out>` | Listed dims must exist (and be size 1 at runtime); output type has them removed |
+| `split_dims!(t, D => [A, B], A = 2, B = 3)` | runtime only: `A * B == D`'s extent | The one rank-changing shape a name cannot state, so the extents are checked instead: their product must be the dim's extent, and the list the macro computes must be the annotated `Out` |
+| `merge_dims!(t, [A, B] => D)` | runtime only: the run is adjacent and in order | Fuses an adjacent run into one dim; `D`'s extent is the product |
 
 Slice specs are name-bound by construction: positional specs like
 `s![0..16, 5..10]` are rejected at compile time, so a slice can never
@@ -557,21 +559,24 @@ silently target the wrong axis.
 
 Permuting and broadcasting are name operations, and so are reductions. Splitting
 one axis into two or fusing several into one is not: the rank changes, and the new
-dims' sizes are in no name (`Hidden` does not say `12 × 32`). Those stay at the
-seam, with the names dropped and put back:
+dims' sizes are in no name (`Hidden` does not say `12 × 32`). Two macros state the
+new shape, and check the parts a type cannot:
 
 ```rust
-// [Batch, SeqLen, Hidden] -> [Batch, SeqLen, Head, HeadDim] -> [Batch, Head, SeqLen, HeadDim]
-let [batch, seq, _] = x.sizes();
+// [Batch, SeqLen, Hidden] -> [Batch, SeqLen, Head, HeadDim]
 let split: NamedTensor<dims![Batch, SeqLen, Head, HeadDim], 4> =
-    NamedTensor::new(x.into_inner().reshape([batch, seq, 12, 32]));
-let heads: NamedTensor<dims![Batch, Head, SeqLen, HeadDim], 4> = permute(split);
+    split_dims!(x, Hidden => [Head, HeadDim], Head = 12, HeadDim = 32);
+// [Batch, SeqLen, Head, HeadDim] -> [Batch, SeqLen, Hidden]
+let merged: NamedTensor<dims![Batch, SeqLen, Hidden], 3> =
+    merge_dims!(split, [Head, HeadDim] => Hidden);
 ```
 
-The `reshape` is the one unchecked step, and it is one line: `into_inner` gives up
-the names, the annotation on the `let` claims the dim list back, and the `permute`
-after it is checked again. Merging is the same two steps in the other order.
-`examples/minilm_encoder.rs` does both, for its head split and its head merge.
+The extents are values, so they cannot be type facts. `split_dims!` multiplies them
+and asserts the product is `Hidden`'s extent; both macros compare the dim list they
+compute against the annotation on the `let`, so a transposed pair (`[HeadDim,
+Head]`) is rejected; and `merge_dims!` checks that the run it is given is adjacent
+and in the order written. `examples/minilm_encoder.rs` uses both, for its head
+split and its head merge.
 
 ## How this differs from prior work
 

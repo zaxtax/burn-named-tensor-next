@@ -1,4 +1,5 @@
 use burn::prelude::*;
+use burn::tensor::kind::Basic;
 
 use super::dims::*;
 use super::tensor::{NamedTensor, ScalarTensor};
@@ -535,5 +536,135 @@ where
 macro_rules! reduce {
     ($func:ident, $t:expr, [$($dim:ident),* $(,)?] $(,)?) => {
         $crate::typed::ops::$func::<$crate::dims![$($dim),*], _, _, _, _, _>($t)
+    };
+}
+
+/// Replace dim `src` with the run `new`, whose extents are given in that order.
+///
+/// A split is a reshape, so the extents are values, not type facts: their product
+/// is checked against `src`'s extent, and the computed list against the annotation.
+/// The `split_dims!` macro is the spelling that reads like a shape.
+pub fn split_dims<S, Out, const D: usize, const D_OUT: usize, K: Basic>(
+    t: NamedTensor<S, D, K>,
+    src: &'static str,
+    new: &[&'static str],
+    extents: &[usize],
+) -> NamedTensor<Out, D_OUT, K>
+where
+    S: NameList + Rank,
+    Out: NameList + Rank,
+{
+    assert_eq!(
+        new.len(),
+        extents.len(),
+        "named-tensor: split of '{src}' names {} dims but gives {} extents",
+        new.len(),
+        extents.len(),
+    );
+    let axis = unique_axis(t.dim_names(), src);
+    let expected: usize = extents.iter().product();
+    let mut sizes = t.sizes().to_vec();
+    assert_eq!(
+        sizes[axis],
+        expected,
+        "named-tensor: split of '{src}' expects {} but that dim is {}",
+        fmt_product(extents),
+        sizes[axis],
+    );
+    sizes.splice(axis..=axis, extents.iter().copied());
+    let mut names = t.dim_names().to_vec();
+    names.splice(axis..=axis, new.iter().copied());
+    let sizes = to_array(sizes);
+    NamedTensor::checked(t.into_inner().reshape(sizes), names)
+}
+
+/// Replace the adjacent run `run` with the dim `dst`, whose extent is their product.
+///
+/// Adjacency and order are positions, not type facts, so they are checked here.
+/// The `merge_dims!` macro is the spelling that reads like a shape.
+pub fn merge_dims<S, Out, const D: usize, const D_OUT: usize, K: Basic>(
+    t: NamedTensor<S, D, K>,
+    run: &[&'static str],
+    dst: &'static str,
+) -> NamedTensor<Out, D_OUT, K>
+where
+    S: NameList + Rank,
+    Out: NameList + Rank,
+{
+    assert!(
+        !run.is_empty(),
+        "named-tensor: merge needs at least one dim"
+    );
+    let names = t.dim_names();
+    let axis = names
+        .windows(run.len())
+        .position(|w| w == run)
+        .unwrap_or_else(|| {
+            panic!("named-tensor: dims {run:?} are not adjacent in order in {names:?}")
+        });
+    let sizes = t.sizes();
+    let merged: usize = sizes[axis..axis + run.len()].iter().product();
+    let mut sizes = sizes.to_vec();
+    sizes.splice(axis..axis + run.len(), [merged]);
+    let mut names = names.to_vec();
+    names.splice(axis..axis + run.len(), [dst]);
+    let sizes = to_array(sizes);
+    NamedTensor::checked(t.into_inner().reshape(sizes), names)
+}
+
+/// The one axis called `name`, since a repeated dim would leave the choice open.
+fn unique_axis(names: &[&'static str], name: &'static str) -> usize {
+    let mut found = names.iter().enumerate().filter(|(_, n)| **n == name);
+    let (axis, _) = found
+        .next()
+        .unwrap_or_else(|| panic!("named-tensor: dim '{name}' not found in {names:?}"));
+    assert!(
+        found.next().is_none(),
+        "named-tensor: dim '{name}' appears twice in {names:?}",
+    );
+    axis
+}
+
+fn fmt_product(extents: &[usize]) -> String {
+    extents
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(" × ")
+}
+
+fn to_array<const N: usize>(v: Vec<usize>) -> [usize; N] {
+    let len = v.len();
+    v.try_into()
+        .unwrap_or_else(|_| panic!("named-tensor: {N} dims expected but the shape has {len}"))
+}
+
+/// Split one named dim into a run of named dims, extents given in that order.
+///
+/// ```ignore
+/// let split: TokHead<Tok> =
+///     split_dims!(x, Hidden => [Head, HeadDim], Head = 12, HeadDim = 32);
+/// ```
+#[macro_export]
+macro_rules! split_dims {
+    ($t:expr, $src:ident => [$($new:ident),+ $(,)?] $(, $extent:ident = $value:expr)* $(,)?) => {
+        $crate::typed::ops::split_dims(
+            $t,
+            stringify!($src),
+            &[$(stringify!($new)),+],
+            &[$($value),+],
+        )
+    };
+}
+
+/// Merge a run of adjacent named dims into one, by name.
+///
+/// ```ignore
+/// let stream: Stream = merge_dims!(together, [Head, HeadDim] => Hidden);
+/// ```
+#[macro_export]
+macro_rules! merge_dims {
+    ($t:expr, [$($run:ident),+ $(,)?] => $dst:ident $(,)?) => {
+        $crate::typed::ops::merge_dims($t, &[$(stringify!($run)),+], stringify!($dst))
     };
 }
