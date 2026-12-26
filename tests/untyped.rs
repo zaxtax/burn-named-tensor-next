@@ -1214,3 +1214,49 @@ fn scalar_operators_keep_names() {
     let mean: f32 = (a * 4i32).inner.mean().into_scalar();
     assert!((mean - 4.0).abs() < 1e-6, "expected mean 4.0, got {mean}");
 }
+
+#[test]
+fn split_dims_replaces_a_dim_with_a_run() {
+    let dev = dev();
+    let t = NamedTensor::<2>::new(
+        ["Batch", "Hidden"],
+        Tensor::arange(0..24, &dev).reshape([2, 12]).float(),
+    );
+    let split: NamedTensor<3> = t.clone().split_dims("Hidden", [("H", 4), ("K", 3)]);
+    assert_eq!(
+        split.names(),
+        &["Batch".to_string(), "H".to_string(), "K".to_string()]
+    );
+    assert_eq!(split.shape().to_vec(), [2, 4, 3]);
+
+    // Back the other way, and the dim name is computed, not retyped.
+    let merged: NamedTensor<2> = split.merge_dims(["H", "K"], "Hidden");
+    assert_eq!(merged.names(), &["Batch".to_string(), "Hidden".to_string()]);
+    assert_eq!(merged.shape().to_vec(), [2, 12]);
+    merged
+        .inner
+        .into_data()
+        .assert_eq(&t.inner.into_data(), true);
+}
+
+#[test]
+#[should_panic(expected = "named-tensor: split of 'Hidden' expects 4 × 3 but that dim is 8")]
+fn untyped_split_sizes_must_multiply_to_the_source_dim() {
+    let dev = dev();
+    let t = NamedTensor::<2>::new(
+        ["Batch", "Hidden"],
+        Tensor::ones(Shape::new([2usize, 8]), &dev),
+    );
+    let _: NamedTensor<3> = t.split_dims("Hidden", [("H", 4), ("K", 3)]);
+}
+
+#[test]
+#[should_panic(expected = "named-tensor: dims [\"H\", \"K\"] are not adjacent in order in")]
+fn untyped_merge_needs_the_run_adjacent_and_in_order() {
+    let dev = dev();
+    let t = NamedTensor::<3>::new(
+        ["H", "Batch", "K"],
+        Tensor::ones(Shape::new([4usize, 2, 3]), &dev),
+    );
+    let _: NamedTensor<2> = t.merge_dims(["H", "K"], "Hidden");
+}

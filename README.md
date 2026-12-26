@@ -136,6 +136,7 @@ does.
 | **`slice`** | Spec dims compile-checked: `t.slice(s![SeqLen => 5..10])` | String keys, runtime-checked: `t.slice(s!["SeqLen" => 5..10])` |
 | **`isel_by`** | Output dim list computed by `Remove`: `t.isel_by(SeqLen, -1)` | Output rank annotated: `let r: NamedTensor<2> = t.isel_by("SeqLen", -1)` |
 | **`isel`** | One spec, output list computed by `RemoveAll`: `t.isel(s![Batch => 0, SeqLen => -1])` | Not implemented; `s!["Batch" => 0]` narrows to extent 1, so a drop is `slice` + `squeeze` |
+| **`split_dims`, `merge_dims`** | `split_dims!(x, Hidden => [H, K], H = 4, K = 3)` and `merge_dims!(x, [H, K] => Hidden)`, with the source dim checked by a bound | Same computation, no bound: `x.split_dims::<3, _>("Hidden", [("H", 4), ("K", 3)])` and `x.merge_dims::<2, _>(["H", "K"], "Hidden")` |
 
 The kind parameter has a default, so `NamedTensor<S, D>` means floats and every
 spelling from before this existed still resolves. A dim list and its rank are

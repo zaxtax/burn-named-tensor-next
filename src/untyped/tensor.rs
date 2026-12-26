@@ -2,7 +2,7 @@ use burn::prelude::*;
 use burn::tensor::{Element, Shape, Slice, activation};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-use super::ops::{align, axis_of, perm_of, permute_by, to_array};
+use super::ops::{align, axis_of, perm_of, permute_by, to_array, unique_axis};
 
 pub struct NamedTensor<const D: usize> {
     pub inner: Tensor<D>,
@@ -188,6 +188,77 @@ impl<const D: usize> NamedTensor<D> {
         let sizes: [usize; D_OUT] =
             std::array::from_fn(|i| shape[if i < axis { i } else { i + 1 }]);
         NamedTensor::from_parts(to_array(names), self.inner.reshape::<D_OUT, _>(sizes))
+    }
+
+    /// Replaces `dim` with the dims `new` and their sizes, in that order, which the
+    /// typed side spells `split_dims!` and checks against a bound. The sizes must
+    /// multiply to `dim`'s size.
+    pub fn split_dims<const D_OUT: usize, const N: usize>(
+        self,
+        dim: &str,
+        new: [(&str, usize); N],
+    ) -> NamedTensor<D_OUT> {
+        assert_eq!(
+            D_OUT + 1,
+            D + N,
+            "split_dims: D_OUT must equal D-1+N ({D_OUT} vs {D} - 1 + {N})"
+        );
+        let axis = unique_axis(&self.names, dim);
+        let sizes = self.inner.shape().to_vec();
+        let product: usize = new.iter().map(|(_, size)| *size).product();
+        assert_eq!(
+            sizes[axis],
+            product,
+            "named-tensor: split of '{dim}' expects {} but that dim is {}",
+            new.iter()
+                .map(|(_, size)| size.to_string())
+                .collect::<Vec<_>>()
+                .join(" × "),
+            sizes[axis],
+        );
+        let mut shape = sizes;
+        shape.splice(axis..=axis, new.iter().map(|(_, size)| *size));
+        let mut names = self.names.to_vec();
+        names.splice(axis..=axis, new.iter().map(|(name, _)| (*name).to_string()));
+        NamedTensor::from_parts(
+            to_array(names),
+            self.inner.reshape::<D_OUT, _>(to_array(shape)),
+        )
+    }
+
+    /// Replaces the adjacent dims `run` with one dim named `dim`, of their
+    /// product. Panics if the run is not adjacent and in the order written.
+    pub fn merge_dims<const D_OUT: usize, const N: usize>(
+        self,
+        run: [&str; N],
+        dim: &str,
+    ) -> NamedTensor<D_OUT> {
+        assert_eq!(
+            D_OUT + N,
+            D + 1,
+            "merge_dims: D_OUT must equal D+1-N ({D_OUT} vs {D} + 1 - {N})"
+        );
+        assert!(N > 0, "named-tensor: merge needs at least one dim");
+        let sizes = self.inner.shape().to_vec();
+        let axis = self
+            .names
+            .windows(N)
+            .position(|w| w.iter().map(String::as_str).eq(run.iter().copied()))
+            .unwrap_or_else(|| {
+                panic!(
+                    "named-tensor: dims {run:?} are not adjacent in order in {:?}",
+                    self.names
+                )
+            });
+        let merged: usize = sizes[axis..axis + N].iter().product();
+        let mut shape = sizes;
+        shape.splice(axis..axis + N, [merged]);
+        let mut names = self.names.to_vec();
+        names.splice(axis..axis + N, [dim.to_string()]);
+        NamedTensor::from_parts(
+            to_array(names),
+            self.inner.reshape::<D_OUT, _>(to_array(shape)),
+        )
     }
 
     /// Removes every dim of size 1, like burn's `squeeze`. Panics if the

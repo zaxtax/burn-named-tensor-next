@@ -11,6 +11,16 @@ pub(crate) fn axis_of(names: &[String], name: &str) -> usize {
         .unwrap_or_else(|| panic!("named-tensor: dim '{name}' not found in {names:?}"))
 }
 
+/// The one axis called `name`, since a repeated dim would leave the choice open.
+pub(crate) fn unique_axis(names: &[String], name: &str) -> usize {
+    let axis = axis_of(names, name);
+    assert!(
+        names.iter().filter(|n| *n == name).count() == 1,
+        "named-tensor: dim '{name}' appears twice in {names:?}",
+    );
+    axis
+}
+
 pub(crate) fn perm_of(from: &[String], to: &[String]) -> Vec<usize> {
     to.iter().map(|n| axis_of(from, n)).collect()
 }
