@@ -15,11 +15,11 @@
 //!
 //! ```text
 //!     dims![Batch, SeqLen, Hidden]          the residual stream
-//!   → dims![Batch, Head, Tok, HeadDim]      split Hidden into Head × HeadDim
-//!   → dims![Batch, Head, Queries, HeadDim]  Tok = Queries, and Keys for k, v
+//!   → dims![Batch, Tok, Head, HeadDim]      split Hidden into Head × HeadDim
+//!   → dims![Batch, Queries, Head, HeadDim]  Tok = Queries, and Keys for k, v
 //!   → dims![Batch, Head, Queries, Keys]     matmul: HeadDim is summed out
 //!   → dims![Batch, Head, Queries, Keys]     add mask by name, softmax over Keys
-//!   → dims![Batch, Head, Queries, HeadDim]  matmul: Keys is summed out
+//!   → dims![Batch, Queries, Head, HeadDim]  matmul: Keys is summed out
 //!   → dims![Batch, SeqLen, Hidden]          merge the heads, Tok back to SeqLen
 //! ```
 //!
@@ -43,7 +43,7 @@
 use burn::module::{Param, ParamId};
 use burn::nn::{Embedding, LayerNorm, LayerNormConfig, Linear};
 use burn::prelude::*;
-use named_tensor::typed::{DimName, NameList, NamedTensor, Rank, dot, matmul, permute};
+use named_tensor::typed::{DimName, NameList, NamedTensor, Rank, dot, matmul};
 use named_tensor::{dim, dims, merge_dims, s, split_dims};
 use safetensors::{Dtype, SafeTensors};
 use std::collections::HashMap;
@@ -58,9 +58,9 @@ dim!(
 type Ids = NamedTensor<dims![Batch, SeqLen], 2, Int>;
 /// The residual stream: one vector per token.
 type Stream = NamedTensor<dims![Batch, SeqLen, Hidden], 3>;
-/// `[Batch, Head, Tok, HeadDim]`: one head's worth of one token axis.
-type Headed<Tok> = NamedTensor<dims![Batch, Head, Tok, HeadDim], 4>;
-type TokHead<Tok> = NamedTensor<dims![Batch, Tok, Head, HeadDim], 4>;
+/// `[Batch, Tok, Head, HeadDim]`: one head's worth of one token axis, in the order
+/// the split produces it.
+type Headed<Tok> = NamedTensor<dims![Batch, Tok, Head, HeadDim], 4>;
 type Wide = NamedTensor<dims![Batch, SeqLen, FF], 3>;
 /// Queries. `Queries` and `Keys` are different dims even though self-attention
 /// gives them the same extent.
@@ -222,35 +222,31 @@ fn linear<L: NameList + Rank, const D: usize>(
     x.map_inner(|t| lin.forward(t))
 }
 
-/// `[Batch, SeqLen, Hidden]` → `[Batch, Head, Tok, HeadDim]`, where `Tok` is the
+/// `[Batch, SeqLen, Hidden]` → `[Batch, Tok, Head, HeadDim]`, where `Tok` is the
 /// caller's name for the token axis: `Queries` for the query projection, `Keys` for
 /// key and value. The call site's annotation picks it, as a rename would.
 fn split_heads<Tok>(x: Stream, cfg: &Config) -> Headed<Tok>
 where
     Tok: DimName,
 {
-    let split: TokHead<SeqLen> = split_dims!(
+    let split: Headed<SeqLen> = split_dims!(
         x,
         Hidden => [Head, HeadDim],
         Head = cfg.n_heads,
         HeadDim = cfg.head_dim()
     );
-    // Row-major, so the half-token axis sits before the head axis here.
-    permute(split.rename::<SeqLen, Tok, _>())
+    split.rename::<SeqLen, Tok, _>()
 }
 
-/// `[Batch, Head, Tok, HeadDim]` → `[Batch, SeqLen, Hidden]`, for any `Tok`: the
+/// `[Batch, Tok, Head, HeadDim]` → `[Batch, SeqLen, Hidden]`, for any `Tok`: the
 /// seam in the other direction, naming the token axis back to the stream's.
 fn merge_heads<Tok>(x: Headed<Tok>) -> Stream
 where
     Tok: DimName,
 {
-    let permuted: TokHead<Tok> = permute(x);
-    let together: TokHead<SeqLen> = permuted.rename::<Tok, SeqLen, _>();
-    merge_dims!(together, [Head, HeadDim] => Hidden)
+    merge_dims!(x.rename::<Tok, SeqLen, _>(), [Head, HeadDim] => Hidden)
 }
 
-/// Multi-head self-attention.
 fn attention(layer: &EncoderLayer, x: Stream, mask: &KeyMask, cfg: &Config) -> Stream {
     // `SeqLen` leaves and comes back as `Queries` or `Keys`: same extent here,
     // different axes, which is what keeps the mask off the wrong one.
@@ -283,8 +279,7 @@ fn feed_forward(layer: &EncoderLayer, x: Stream) -> Stream {
     linear(up.gelu(), &layer.down).rename_last::<Hidden>()
 }
 
-/// LayerNorm over the last axis, which is `Hidden`, so every name survives: the
-/// numbers are burn's, the dims unchanged.
+/// LayerNorm over the last axis, which is `Hidden`.
 fn layer_norm(x: Stream, ln: &LayerNorm) -> Stream {
     x.map_inner(|t| ln.forward(t))
 }
@@ -525,7 +520,6 @@ const QUERIES: [&str; 4] = [
 fn main() {
     let cfg = Config::MINILM;
     let device = Device::default();
-    // The checkpoint lives here unless `MINILM_DIR` says otherwise.
     let dir = std::env::var_os("MINILM_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("models/all-MiniLM-L6-v2"));
@@ -546,7 +540,6 @@ fn main() {
     semantic_search(&model, &vocab, &cfg, &device);
 }
 
-/// Embed the corpus and the queries, then rank with a dot product.
 fn semantic_search(model: &MiniLm, vocab: &Vocab, cfg: &Config, device: &Device) {
     println!("\nsemantic search");
     let (tokens, penalty, keep) = inputs(vocab, &CORPUS, cfg.max_seq, device);
