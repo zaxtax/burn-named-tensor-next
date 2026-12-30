@@ -1,42 +1,13 @@
 //! A real MiniLM encoder, forward pass only, written with type-level named dims.
 //!
-//! The weights are `sentence-transformers/all-MiniLM-L6-v2`: six BERT layers,
-//! 384 wide, 12 heads, a 30522-piece WordPiece vocabulary. `fetch_minilm.sh`
+//! The weights are `sentence-transformers/all-MiniLM-L6-v2`. `fetch_minilm.sh`
 //! next to this file downloads them (91 MB); without the download the example
 //! says so and stops.
 //!
-//! The parameters load into stock `burn::nn` modules, so `Record` and
-//! HuggingFace weight loading stay burn-native and positional; the forward pass
-//! wraps each parameter in a `NamedTensor` at the boundary, and names enter only
-//! in the computation.
-//!
-//! The point is the attention block: `[batch, head, seq, head_dim]` is where
-//! positional code silently swaps axes, and here it is four dims with four names:
-//!
-//! ```text
-//!     dims![Batch, SeqLen, Hidden]          the residual stream
-//!   → dims![Batch, Tok, Head, HeadDim]      split Hidden into Head × HeadDim
-//!   → dims![Batch, Queries, Head, HeadDim]  Tok = Queries, and Keys for k, v
-//!   → dims![Batch, Head, Queries, Keys]     matmul: HeadDim is summed out
-//!   → dims![Batch, Head, Queries, Keys]     add mask by name, softmax over Keys
-//!   → dims![Batch, Queries, Head, HeadDim]  matmul: Keys is summed out
-//!   → dims![Batch, SeqLen, Hidden]          merge the heads, Tok back to SeqLen
-//! ```
-//!
-//! What comes out is a sentence embedding, and the demo does what the model is
-//! for: mean-pool over `SeqLen`, normalise, and `dot` four queries against a
-//! dozen sentences to rank them. The numbers are the real model's, so the
-//! rankings are the ones `sentence-transformers` produces.
-//!
-//! The contractions need no signature: a dim that both operands have and the
-//! output drops is the one that is summed out, so `matmul` derives it from the
-//! three dim lists, and the result type is what checks them against each other.
-//!
-//! The projections are the one place with no names to offer: a `384 → 384` weight
-//! has the same extent on both axes, so naming its dims would name one dim twice.
-//! They run the stock module on the numbers and keep the stream's names
-//! (`map_inner`); the two that change the width then rename the last dim
-//! (`rename_last`).
+//! Parameters load into stock `burn::nn` modules and the forward pass wraps them
+//! in a `NamedTensor` at the boundary, so names enter only in the computation.
+//! The sentence embeddings mean-pool over `SeqLen`, normalise, and `dot` four
+//! queries against a dozen sentences to rank them.
 //!
 //! Run with `cargo run --release --example minilm_encoder`.
 
