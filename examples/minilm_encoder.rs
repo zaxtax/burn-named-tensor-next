@@ -4,17 +4,18 @@
 //! next to this file downloads them (91 MB); without the download the example
 //! says so and stops.
 //!
-//! Parameters load into stock `burn::nn` modules and the forward pass wraps them
-//! in a `NamedTensor` at the boundary, so names enter only in the computation.
-//! The sentence embeddings mean-pool over `SeqLen`, normalise, and `dot` four
-//! queries against a dozen sentences to rank them.
+//! Parameters load into the named `Linear` and `LayerNorm` from `typed::nn`, so
+//! the checkpoint's axes are checked as the weights are wrapped, not just in the
+//! forward pass. The sentence embeddings mean-pool over `SeqLen`, normalise, and
+//! `dot` four queries against a dozen sentences to rank them.
 //!
 //! Run with `cargo run --release --example minilm_encoder`.
 
 use burn::module::{Param, ParamId};
-use burn::nn::{Embedding, LayerNorm, LayerNormConfig, Linear};
+use burn::nn::Embedding;
 use burn::prelude::*;
-use named_tensor::typed::{DimName, NameList, NamedTensor, Rank, dot, matmul};
+use named_tensor::typed::nn::{LayerNorm, Linear};
+use named_tensor::typed::{DimName, NamedTensor, dot, matmul};
 use named_tensor::{dim, dims, merge_dims, s, split_dims};
 use safetensors::{Dtype, SafeTensors};
 use std::collections::HashMap;
@@ -83,14 +84,14 @@ impl Config {
 /// `x = LN(x + FFN(x))`.
 #[derive(Module, Debug)]
 struct EncoderLayer {
-    query: Linear,
-    key: Linear,
-    value: Linear,
-    out: Linear,
-    norm1: LayerNorm,
-    norm2: LayerNorm,
-    up: Linear,
-    down: Linear,
+    query: Linear<Hidden, Hidden>,
+    key: Linear<Hidden, Hidden>,
+    value: Linear<Hidden, Hidden>,
+    out: Linear<Hidden, Hidden>,
+    norm1: LayerNorm<dims![Hidden]>,
+    norm2: LayerNorm<dims![Hidden]>,
+    up: Linear<Hidden, FF>,
+    down: Linear<FF, Hidden>,
 }
 
 #[derive(Module, Debug)]
@@ -98,7 +99,7 @@ struct MiniLm {
     word: Embedding,
     pos: Embedding,
     segment: Embedding,
-    norm: LayerNorm,
+    norm: LayerNorm<dims![Hidden]>,
     layers: Vec<EncoderLayer>,
 }
 
@@ -156,9 +157,9 @@ impl MiniLm {
         let mut x = self.embed(tokens);
         for layer in &self.layers {
             let attended = attention(layer, x.clone(), mask, cfg);
-            let after_attn = layer_norm(x.add(attended), &layer.norm1);
+            let after_attn = layer.norm1.forward(x.add(attended));
             let ffn = feed_forward(layer, after_attn.clone());
-            x = layer_norm(after_attn.add(ffn), &layer.norm2);
+            x = layer.norm2.forward(after_attn.add(ffn));
         }
         x
     }
@@ -178,19 +179,8 @@ impl MiniLm {
             NamedTensor::new(self.segment.weight.val());
         let segment: NamedTensor<dims![Hidden], 1> = segments.isel(s![Segment => 0]);
 
-        layer_norm(word.add(pos).add(segment), &self.norm)
+        self.norm.forward(word.add(pos).add(segment))
     }
-}
-
-/// `y = x W + b` for one `burn::nn::Linear`: the numbers are the module's, the names
-/// stay the stream's. A `384 → 384` weight is `[in, out]` with both extents equal, and
-/// as a dim list that is `dims![Hidden, Hidden]`, one dim twice, which a contraction
-/// would read as "sum the axis you have to keep", so the weight stays positional.
-fn linear<L: NameList + Rank, const D: usize>(
-    x: NamedTensor<L, D>,
-    lin: &Linear,
-) -> NamedTensor<L, D> {
-    x.map_inner(|t| lin.forward(t))
 }
 
 /// `[Batch, SeqLen, Hidden]` → `[Batch, Tok, Head, HeadDim]`, where `Tok` is the
@@ -221,9 +211,9 @@ where
 fn attention(layer: &EncoderLayer, x: Stream, mask: &KeyMask, cfg: &Config) -> Stream {
     // `SeqLen` leaves and comes back as `Queries` or `Keys`: same extent here,
     // different axes, which is what keeps the mask off the wrong one.
-    let q: Q = split_heads(linear(x.clone(), &layer.query), cfg);
-    let k: KV = split_heads(linear(x.clone(), &layer.key), cfg);
-    let v: KV = split_heads(linear(x, &layer.value), cfg);
+    let q: Q = split_heads(layer.query.forward(x.clone()), cfg);
+    let k: KV = split_heads(layer.key.forward(x.clone()), cfg);
+    let v: KV = split_heads(layer.value.forward(x), cfg);
 
     // `HeadDim` is in both operands and not in `Scores`, so it is the dim summed
     // out; `Queries` and `Keys` both survive, distinct.
@@ -240,19 +230,16 @@ fn attention(layer: &EncoderLayer, x: Stream, mask: &KeyMask, cfg: &Config) -> S
     let weights: Scores = logits.softmax(Keys);
 
     let context: Q = matmul(weights, v);
-    linear(merge_heads(context), &layer.out)
+    layer.out.forward(merge_heads(context))
 }
 
 /// `Hidden → FF → Hidden`: one projection out of the stream's dim and one back
 /// into it, which is all the feed-forward net's shape algebra amounts to.
 fn feed_forward(layer: &EncoderLayer, x: Stream) -> Stream {
-    let up: Wide = linear(x, &layer.up).rename_last::<FF>();
-    linear(up.gelu(), &layer.down).rename_last::<Hidden>()
-}
-
-/// LayerNorm over the last axis, which is `Hidden`.
-fn layer_norm(x: Stream, ln: &LayerNorm) -> Stream {
-    x.map_inner(|t| ln.forward(t))
+    // `up`'s output is already `Wide`, and `down`'s is already `Stream`: the
+    // layers' type parameters do the renaming, so no `rename_last` is needed.
+    let wide: Wide = layer.up.forward(x);
+    layer.down.forward(wide.gelu())
 }
 
 /// MiniLM's sentence embedding: mean over the token dim, then L2-normalise.
@@ -293,9 +280,14 @@ fn param<const D: usize>(t: Tensor<D>) -> Param<Tensor<D>> {
     Param::initialized(ParamId::new(), t)
 }
 
-/// HuggingFace stores a linear map as `[out, in]`; burn's `Linear` wants
-/// `[in, out]`, so the weight is transposed once, here.
-fn linear_from(file: &SafeTensors, name: &str, device: &Device) -> Linear {
+/// HuggingFace stores a linear map as `[out, in]`; the named `Linear` wants
+/// `[In, Out]`, so the weight is transposed once and then named. The bias is
+/// named `[Out]`; `from_named` checks its extent against the weight.
+fn linear_from<In, Out>(file: &SafeTensors, name: &str, device: &Device) -> Linear<In, Out>
+where
+    In: DimName,
+    Out: DimName,
+{
     let weight: Tensor<2> = from_checkpoint(file, &format!("{name}.weight"), device);
     let bias: Tensor<1> = from_checkpoint(file, &format!("{name}.bias"), device);
     assert_eq!(
@@ -305,10 +297,9 @@ fn linear_from(file: &SafeTensors, name: &str, device: &Device) -> Linear {
         weight.dims()[0],
         bias.dims()[0]
     );
-    Linear {
-        weight: param(weight.transpose()),
-        bias: Some(param(bias)),
-    }
+    let weight: NamedTensor<dims![In, Out], 2> = NamedTensor::new(weight.transpose());
+    let bias: NamedTensor<dims![Out], 1> = NamedTensor::new(bias);
+    Linear::from_named(weight, Some(bias))
 }
 
 fn embedding_from(file: &SafeTensors, name: &str, device: &Device) -> Embedding {
@@ -320,15 +311,24 @@ fn embedding_from(file: &SafeTensors, name: &str, device: &Device) -> Embedding 
 /// MiniLM's LayerNorm epsilon is `1e-12`, not burn's `1e-5`: twelve orders of
 /// magnitude is visible in the fourth decimal of a similarity, so it is passed
 /// in rather than left at the default.
-fn layer_norm_from(file: &SafeTensors, name: &str, cfg: &Config, device: &Device) -> LayerNorm {
-    let mut ln = LayerNormConfig::new(cfg.d_model)
-        .with_epsilon(1e-12)
-        .init(device);
-    let weight = from_checkpoint(file, &format!("{name}.weight"), device);
-    let bias = from_checkpoint(file, &format!("{name}.bias"), device);
-    ln.gamma = param(weight);
-    ln.beta = Some(param(bias));
-    ln
+fn layer_norm_from(
+    file: &SafeTensors,
+    name: &str,
+    cfg: &Config,
+    device: &Device,
+) -> LayerNorm<dims![Hidden]> {
+    let gamma: Tensor<1> = from_checkpoint(file, &format!("{name}.weight"), device);
+    let beta: Tensor<1> = from_checkpoint(file, &format!("{name}.bias"), device);
+    assert_eq!(
+        gamma.dims()[0],
+        cfg.d_model,
+        "{name} has a {}-long gamma, but d_model is {}",
+        gamma.dims()[0],
+        cfg.d_model
+    );
+    let gamma: NamedTensor<dims![Hidden], 1> = NamedTensor::new(gamma);
+    let beta: NamedTensor<dims![Hidden], 1> = NamedTensor::new(beta);
+    LayerNorm::<dims![Hidden]>::from_named(gamma, Some(beta), 1e-12)
 }
 
 /// `[CLS]`, `[SEP]` and `[PAD]`, straight out of MiniLM's vocabulary.
