@@ -2,6 +2,7 @@ use burn::prelude::*;
 use burn::tensor::{Element, Shape, Slice, activation};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
+use super::axis::Axis;
 use super::ops::{align, axis_of, perm_of, permute_by, to_array, unique_axis};
 
 pub struct NamedTensor<const D: usize> {
@@ -46,6 +47,15 @@ impl<const D: usize> NamedTensor<D> {
     }
     pub fn names(&self) -> &[String; D] {
         &self.names
+    }
+
+    /// The axes as name and extent pairs, read from the current shape.
+    ///
+    /// The result is a view: it is rebuilt each call, so it cannot go stale
+    /// when the tensor changes.
+    pub fn axes(&self) -> [Axis; D] {
+        let shape = self.shape().to_vec();
+        std::array::from_fn(|i| Axis::new(self.names[i].clone(), shape[i]))
     }
 
     /// Mean-reduce over the given dims.
