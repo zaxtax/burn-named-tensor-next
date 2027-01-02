@@ -26,7 +26,9 @@ pub struct IsShared;
 /// Marker: this dim is exclusive to this tensor (will be kept).
 pub struct IsExclusive;
 
+#[derive(Clone, Copy, Debug)]
 pub struct DNil;
+#[derive(Clone, Copy, Debug)]
 pub struct DCons<H, T>(PhantomData<(H, T)>);
 
 #[macro_export]
